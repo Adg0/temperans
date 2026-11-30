@@ -1,5 +1,5 @@
 import { App, Notice, setIcon, setTooltip } from "obsidian";
-import { buildAnalyticsShareText, saveAnalyticsExport } from "./analytics-export";
+import { saveAnalyticsExport } from "./analytics-export";
 import type { HabitStore } from "./data";
 import type { AnalyticsSummaryData } from "./analytics-panel";
 
@@ -26,12 +26,11 @@ export function renderAnalyticsShareActions(
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", "Share analytics summary");
 
-  const copyButton = createMenuAction(menu, "Copy to clipboard", "copy", "Copy analytics summary to clipboard");
   const jsonButton = createMenuAction(menu, "Save JSON file", "file-json", "Save analytics summary as JSON");
   const csvButton = createMenuAction(menu, "Save CSV file", "file-spreadsheet", "Save analytics summary as CSV");
 
   let outsidePointerListener: ((event: PointerEvent) => void) | undefined;
-  const menuButtons = [copyButton, jsonButton, csvButton];
+  const menuButtons = [jsonButton, csvButton];
   const setOpen = (open: boolean): void => {
     if (section.hasClass("is-open") === open) return;
     section.toggleClass("is-open", open);
@@ -74,12 +73,6 @@ export function renderAnalyticsShareActions(
     if (!event.relatedTarget || !section.contains(event.relatedTarget as Node)) setOpen(false);
   });
 
-  copyButton.onclick = () => {
-    setOpen(false);
-    void copyAnalyticsSummary(summary)
-      .then(() => new Notice("Summary copied to clipboard."))
-      .catch((error: unknown) => new Notice(error instanceof Error ? error.message : "Could not copy the summary."));
-  };
   jsonButton.onclick = () => saveExport("json");
   csvButton.onclick = () => saveExport("csv");
 
@@ -99,16 +92,4 @@ function createMenuAction(parent: HTMLElement, label: string, icon: string, aria
   setIcon(button, icon);
   button.createSpan({ text: label });
   return button;
-}
-
-export async function copyAnalyticsSummary(summary: AnalyticsSummaryData): Promise<void> {
-  const value = buildAnalyticsShareText(summary);
-  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-    throw new Error("Clipboard access is unavailable in this app context.");
-  }
-  try {
-    await navigator.clipboard.writeText(value);
-  } catch {
-    throw new Error("Could not copy the summary. Clipboard access may be blocked.");
-  }
 }

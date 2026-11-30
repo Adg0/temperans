@@ -23,6 +23,10 @@ try {
     await page.addStyleTag({ content: hostCSS + '\n' + css });
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     await page.evaluate(() => window.renderFixture('dashboard'));
+    await page.getByRole('button', { name: 'Choose a habit heat map' }).click();
+    const study = page.getByRole('group', { name: 'Study', exact: true });
+    await study.getByRole('option', { name: 'Daily habit 2 (daily)' }).press('Escape');
+    assert.match(await page.locator('.temperans-category-heading').filter({ hasText: 'Study' }).innerText(), /0 \/ 1 complete/);
     const last = page.locator('.temperans-detail-row').last();
     await last.scrollIntoViewIfNeeded();
     const row = await last.boundingBox();

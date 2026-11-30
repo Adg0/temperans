@@ -1,3 +1,4 @@
+import { groupByHabitCategory } from "./habit-category";
 import { calculateAllHabitsAnalytics } from "./analytics";
 import type { HabitAnalytics } from "./analytics";
 import { daysInYear, formatDate, todayInZone } from "./date";
@@ -37,44 +38,55 @@ export function renderAnalyticsPanel(container: HTMLElement, summary: AnalyticsS
 
   const grid = container.createDiv({ cls: "temperans-analytics-grid" });
 
-  for (const { habit, stats } of summary.habits) {
-    const card = grid.createDiv({ cls: "temperans-analytics-card" });
-    const cardHeader = card.createDiv({ cls: "temperans-analytics-card-header" });
-    cardHeader.createEl("h3", { text: habit.name });
-    cardHeader.createSpan({ text: habit.cadence, cls: "temperans-analytics-cadence-badge" });
+  for (const group of groupByHabitCategory(summary.habits, entry => entry.habit.category)) {
+    if (group.label) {
+      const heading = grid.createDiv({ cls: "temperans-analytics-group" });
+      heading.createEl("h3", { text: group.label });
+      const eligible = group.items.filter(({ stats }) => (stats.totalPeriods ?? stats.totalDays) > 0);
+      const sum = eligible.reduce((total, { stats }) => total + stats.consistencyRate, 0);
+      heading.createSpan({ text: eligible.length ? `${Math.round(100 * sum / eligible.length)}% average consistency` : "No eligible habits yet" });
+    }
+    for (const entry of group.items) renderHabitCard(grid, entry, showPeakDate);
+  }
+}
 
-    const metricsList = card.createDiv({ cls: "temperans-analytics-metrics" });
+function renderHabitCard(grid: HTMLElement, { habit, stats }: AnalyticsSummaryData["habits"][number], showPeakDate: boolean): void {
+  const card = grid.createDiv({ cls: "temperans-analytics-card" });
+  const cardHeader = card.createDiv({ cls: "temperans-analytics-card-header" });
+  cardHeader.createEl("h3", { text: habit.name });
+  cardHeader.createSpan({ text: habit.cadence, cls: "temperans-analytics-cadence-badge" });
 
-    const periodSingular = habit.cadence === "weekly" ? "week"
-      : habit.cadence === "monthly" ? "month"
-      : habit.cadence === "quarterly" ? "quarter"
-      : "year";
-    const streakSingular = habit.cadence === "daily" ? "day" : periodSingular;
+  const metricsList = card.createDiv({ cls: "temperans-analytics-metrics" });
 
-    const consistencyLabel = habit.cadence === "daily"
-      ? `${Math.round(stats.consistencyRate * 100)}% (${stats.completedDays} / ${stats.totalDays} days)`
-      : `${Math.round(stats.consistencyRate * 100)}% (${stats.completedPeriods ?? 0} / ${stats.totalPeriods ?? 0} ${periodSingular}s)`;
+  const periodSingular = habit.cadence === "weekly" ? "week"
+    : habit.cadence === "monthly" ? "month"
+    : habit.cadence === "quarterly" ? "quarter"
+    : "year";
+  const streakSingular = habit.cadence === "daily" ? "day" : periodSingular;
 
-    addMetricRow(metricsList, "Consistency", consistencyLabel);
-    if (!isBooleanUnit(habit.unit)) {
-      addMetricRow(metricsList, "Total volume", formatTotalVolume(stats.totalVolume, habit.unit, habit));
-      const activeDayCount = habit.cadence === "daily"
-        ? ""
-        : ` (${stats.activeDays} active day${stats.activeDays === 1 ? "" : "s"})`;
-      addMetricRow(metricsList, "Avg / active day", `${formatValue(stats.averageActiveDays, habit.unit, habit)}${activeDayCount}`);
-      if (habit.cadence !== "daily") {
-        addMetricRow(metricsList, `Avg / ${periodSingular}`, formatValue(stats.periodAverage ?? 0, habit.unit, habit));
-      }
+  const consistencyLabel = habit.cadence === "daily"
+    ? `${Math.round(stats.consistencyRate * 100)}% (${stats.completedDays} / ${stats.totalDays} days)`
+    : `${Math.round(stats.consistencyRate * 100)}% (${stats.completedPeriods ?? 0} / ${stats.totalPeriods ?? 0} ${periodSingular}s)`;
 
-      if (stats.peakValue > 0) {
-        const peakDateFormatted = showPeakDate && stats.peakDate ? ` (${formatDate(stats.peakDate)})` : "";
-        addMetricRow(metricsList, "Single-day peak", `${formatValue(stats.peakValue, habit.unit, habit)}${peakDateFormatted}`);
-      }
+  addMetricRow(metricsList, "Consistency", consistencyLabel);
+  if (!isBooleanUnit(habit.unit)) {
+    addMetricRow(metricsList, "Total volume", formatTotalVolume(stats.totalVolume, habit.unit, habit));
+    const activeDayCount = habit.cadence === "daily"
+      ? ""
+      : ` (${stats.activeDays} active day${stats.activeDays === 1 ? "" : "s"})`;
+    addMetricRow(metricsList, "Avg / active day", `${formatValue(stats.averageActiveDays, habit.unit, habit)}${activeDayCount}`);
+    if (habit.cadence !== "daily") {
+      addMetricRow(metricsList, `Avg / ${periodSingular}`, formatValue(stats.periodAverage ?? 0, habit.unit, habit));
     }
 
-    addMetricRow(metricsList, "Current streak", `${stats.currentStreak} ${streakSingular}${stats.currentStreak === 1 ? "" : "s"}`);
-    addMetricRow(metricsList, "Best streak", `${stats.bestStreak} ${streakSingular}${stats.bestStreak === 1 ? "" : "s"}`);
+    if (stats.peakValue > 0) {
+      const peakDateFormatted = showPeakDate && stats.peakDate ? ` (${formatDate(stats.peakDate)})` : "";
+      addMetricRow(metricsList, "Single-day peak", `${formatValue(stats.peakValue, habit.unit, habit)}${peakDateFormatted}`);
+    }
   }
+
+  addMetricRow(metricsList, "Current streak", `${stats.currentStreak} ${streakSingular}${stats.currentStreak === 1 ? "" : "s"}`);
+  addMetricRow(metricsList, "Best streak", `${stats.bestStreak} ${streakSingular}${stats.bestStreak === 1 ? "" : "s"}`);
 }
 
 function addMetricRow(container: HTMLElement, label: string, value: string): void {

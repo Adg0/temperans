@@ -184,19 +184,15 @@ export class PeerSyncPanelController {
       .setName("Connection detail")
       .setDesc(isPaired
         ? `Saved desktop: ${profile.url}. Tap Connect to sync with this session, or enter a new link below.`
-        : "Paste or enter pairing link (http://192.168.1.20:43887#CODE) or tap paste.");
+        : "Enter or paste the desktop pairing link, then select Connect.");
 
     let textInputEl: HTMLInputElement | null = null;
     connectionSetting.addText((input) => {
       textInputEl = input.inputEl;
-      input.setPlaceholder("http://192.168.1.20:43887#CODE or paste link");
+      input.setPlaceholder("http://192.168.1.20:43887#CODE");
       input.setValue(currentInput);
       input.onChange((value) => {
         currentInput = value.trim();
-        const parsed = parsePairingPayload(currentInput);
-        if (parsed) {
-          void this.service.saveRemoteProfile(parsed.url, parsed.secret);
-        }
       });
       input.inputEl.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
@@ -204,30 +200,6 @@ export class PeerSyncPanelController {
           void connectAndCompare();
         }
       });
-    });
-
-    const pasteConnectionDetails = async (): Promise<void> => {
-      try {
-        const text = await navigator.clipboard.readText();
-        const parsed = parsePairingPayload(text);
-        if (!parsed) {
-          new Notice("Clipboard does not contain a valid pairing address or code.");
-          return;
-        }
-        currentInput = `${parsed.url}#${parsed.secret}`;
-        if (textInputEl) textInputEl.value = currentInput;
-        await this.service.saveRemoteProfile(parsed.url, parsed.secret);
-        new Notice("Configured desktop connection from clipboard!");
-        await connectAndCompare();
-      } catch (error) {
-        new Notice(error instanceof Error ? error.message : "Could not read clipboard.");
-      }
-    };
-
-    connectionSetting.addExtraButton((button) => {
-      button.setIcon("clipboard-paste");
-      button.setTooltip("Paste connection details from clipboard");
-      button.onClick(() => { void pasteConnectionDetails(); });
     });
 
     let connectBtn: HTMLButtonElement | null = null;
@@ -238,15 +210,11 @@ export class PeerSyncPanelController {
       }
       try {
         const parsed = parsePairingPayload(currentInput);
-        if (parsed) {
-          await this.service.saveRemoteProfile(parsed.url, parsed.secret);
-        } else {
-          const active = await this.service.getRemoteProfile();
-          if (!active.url || !active.secret) {
-            new Notice("Enter or paste a valid desktop address and pairing code first.");
-            return;
-          }
+        if (!parsed) {
+          new Notice("Enter or paste a valid desktop address and pairing code first.");
+          return;
         }
+        await this.service.saveRemoteProfile(parsed.url, parsed.secret);
         this.results = [];
         this.comparison = await this.service.compare();
         this.resetTransferSelection(this.comparison);

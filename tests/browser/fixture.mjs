@@ -14,6 +14,7 @@ import { todayInZone } from '../../src/date';
 
 const habits = Array.from({ length: 24 }, (_, i) => ({
   id: `habit-${i}`, name: i === 0 ? 'A long habit name for practicing daily concentration' : `Daily habit ${i + 1}`,
+  category: i === 1 ? 'Study' : undefined,
   unit: 'minutes', cadence: 'daily', enabled: true, type: i === 1 ? 'session' : 'metric',
   targetHistory: [{ effectiveDate: '2000-01-01', min: 30 }]
 }));

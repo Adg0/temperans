@@ -1,3 +1,4 @@
+import { groupByHabitCategory } from "../../habit-category";
 import { refreshInBackground } from "../background-refresh";
 import { setIcon } from "obsidian";
 import { formatDate } from "../../date";
@@ -7,7 +8,7 @@ import { HabitLogModal } from "../../modals";
 import { renderSourceIcon } from "../../source-icon";
 import { formatValue, targetLabel } from "../format";
 import { DashboardWidget, WidgetContext } from "../types";
-import { DailyLog, HabitId } from "../../types";
+import { DailyLog, HabitEvaluation, HabitId } from "../../types";
 import { isBooleanUnit } from "../../habit-options";
 
 function noteForHabit(log: DailyLog, habitId: HabitId): string | undefined {
@@ -121,13 +122,13 @@ export class DayDetailWidget implements DashboardWidget {
     const showSessions = config?.showSessions !== false;
     const showNotes = config?.showNotes !== false;
 
-    const list = detail.createDiv({ cls: "temperans-detail-list" });
-    for (const item of daily) {
+    const renderRow = (list: HTMLElement, item: HabitEvaluation): void => {
+      const isPeriodic = item.habit.cadence !== "daily";
       const row = list.createDiv({ cls: `temperans-detail-row is-${item.status}` });
-      row.createSpan({ text: item.habit.name, cls: "temperans-detail-name" });
+      row.createSpan({ text: isPeriodic ? `${item.habit.name} (${item.habit.cadence})` : item.habit.name, cls: "temperans-detail-name" });
       const valueSpan = row.createSpan({ cls: "temperans-detail-value" });
       const booleanUnit = isBooleanUnit(item.habit.unit);
-      const actual = item.habit.id === "typing" && !booleanUnit ? typingSummary(log) : formatValue(item.value, item.habit.unit, item.habit);
+      const actual = !isPeriodic && item.habit.id === "typing" && !booleanUnit ? typingSummary(log) : formatValue(item.value, item.habit.unit, item.habit);
       valueSpan.createSpan({ text: booleanUnit ? actual : `${actual} / ${targetLabel(item.target, item.habit)}` });
       const source = log.metricSources[item.habit.id];
       if (source && source !== "manual") {
@@ -136,32 +137,35 @@ export class DayDetailWidget implements DashboardWidget {
       row.createSpan({ text: item.status, cls: "temperans-status" });
       const note = noteForHabit(log, item.habit.id);
       if (showNotes && note) list.createDiv({ cls: "temperans-detail-note", text: note });
+    };
+    const periodItems = ctx.periodsPending ? [] : periodic.map(h => evaluatePeriodGoal(h, date, ctx.logs));
+    const groups = groupByHabitCategory([...daily, ...periodItems], item => item.habit.category);
+    if (groups.some(group => group.label)) {
+      for (const group of groups) {
+        const section = detail.createDiv({ cls: "temperans-detail-list" });
+        const heading = section.createDiv({ cls: "temperans-category-heading" });
+        heading.createEl("h4", { text: group.label });
+        const eligible = group.items.filter(item => item.status !== "not-applicable");
+        if (eligible.length) {
+          const complete = eligible.filter(item => item.status === "complete").length;
+          heading.createSpan({ text: `${complete} / ${eligible.length} complete` });
+        }
+        for (const item of group.items) renderRow(section, item);
+      }
+    } else {
+      const list = detail.createDiv({ cls: "temperans-detail-list" });
+      for (const item of daily) renderRow(list, item);
+      if (periodItems.length) {
+        const goals = detail.createDiv({ cls: "temperans-detail-period-goals" });
+        goals.createEl("strong", { text: "Period goals" });
+        for (const item of periodItems) renderRow(goals, item);
+      }
     }
 
     if (periodic.length && ctx.periodsPending) {
       detail.createDiv({ cls: "temperans-loading-status", text: ctx.periodsError ? "Could not load period totals." : "Loading period totals…", attr: { role: "status" } });
       if (ctx.periodsError) detail.createEl("button", { text: "Retry", attr: { type: "button" } }).onclick = () => refreshInBackground(ctx);
     }
-    if (periodic.length && !ctx.periodsPending) {
-      const goals = detail.createDiv({ cls: "temperans-detail-period-goals" });
-      goals.createEl("strong", { text: "Period goals" });
-      for (const habit of periodic) {
-        const period = evaluatePeriodGoal(habit, evaluation.date, ctx.logs);
-        const row = goals.createDiv({ cls: `temperans-detail-row is-${period.status}` });
-        row.createSpan({ text: `${habit.name} (${habit.cadence})`, cls: "temperans-detail-name" });
-        const valueSpan = row.createSpan({ cls: "temperans-detail-value" });
-        const actual = formatValue(period.value, habit.unit, habit);
-        valueSpan.createSpan({ text: isBooleanUnit(habit.unit) ? actual : `${actual} / ${targetLabel(period.target, habit)}` });
-        const source = log.metricSources[habit.id];
-        if (source && source !== "manual") {
-          renderSourceIcon(valueSpan, source, setIcon);
-        }
-        row.createSpan({ text: period.status, cls: "temperans-status" });
-        const note = noteForHabit(log, habit.id);
-        if (showNotes && note) goals.createDiv({ cls: "temperans-detail-note", text: note });
-      }
-    }
-
     if (!showSessions) return;
 
     const allSessions = { ...log.sessions };

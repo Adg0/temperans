@@ -1,3 +1,4 @@
+import { groupByHabitCategory } from "../../habit-category";
 import { refreshInBackground } from "../background-refresh";
 import { calendarModeFor } from "../format";
 import { setIcon } from "obsidian";
@@ -100,11 +101,12 @@ export class HeaderWidget implements DashboardWidget {
 
       if (showFilter) {
         const filter = controls.createDiv({ cls: "temperans-header-filter" });
+        const groups = groupByHabitCategory(ctx.settings.habits.filter(h => h.enabled), h => h.category);
         createTemperansDropdown(filter, {
           value: ctx.habitFilter,
           options: [
             { value: "overall", label: "Overall daily consistency" },
-            ...ctx.settings.habits.filter((h) => h.enabled).map((h) => ({ value: h.id, label: `${h.name} (${h.cadence})` }))
+            ...groups.flatMap(group => group.items.map(h => ({ value: h.id, label: `${h.name} (${h.cadence})`, group })))
           ],
           ariaLabel: "Choose a habit heat map",
           className: "temperans-dashboard-dropdown",

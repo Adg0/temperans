@@ -872,6 +872,34 @@ button.temperans-edit-day:focus-visible {
   max-height: 65vh;
   overflow-y: auto;
 }
+.temperans-dropdown-group-label {
+  overflow-wrap: anywhere;
+  padding: .45rem .6rem .15rem;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+}
+
+.temperans-analytics-group,
+.temperans-category-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .25rem .75rem;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.temperans-analytics-group h3,
+.temperans-category-heading h4 {
+  overflow-wrap: anywhere;
+  margin: 0;
+  color: var(--text-normal);
+  font-size: var(--font-ui-medium);
+}
+
 .temperans-analytics-card {
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-m);

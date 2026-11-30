@@ -1,6 +1,7 @@
 export interface DropdownOption<T extends string> {
   value: T;
   label: string;
+  group?: { label: string };
 }
 
 interface DropdownConfig<T extends string> {
@@ -76,8 +77,18 @@ export function createTemperansDropdown<T extends string>(parent: HTMLElement, c
       cls: "temperans-dropdown-menu",
       attr: { role: "listbox", "aria-label": config.ariaLabel }
     });
+    let group: DropdownOption<T>["group"];
+    let optionsParent = nextMenu;
     for (const option of config.options) {
-      const item = nextMenu.createEl("button", {
+      if (option.group !== group) {
+        group = option.group;
+        optionsParent = nextMenu;
+        if (group?.label) {
+          optionsParent = nextMenu.createDiv({ attr: { role: "group", "aria-label": group.label } });
+          optionsParent.createDiv({ cls: "temperans-dropdown-group-label", text: group.label, attr: { "aria-hidden": "true" } });
+        }
+      }
+      const item = optionsParent.createEl("button", {
         cls: `temperans-dropdown-option${option.value === value ? " is-selected" : ""}`,
         text: option.label,
         attr: {

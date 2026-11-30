@@ -142,7 +142,7 @@ describe("shared sync and analytics panels", () => {
       app: {} as App,
       isHosting: false, configuredPort: 43887, setHostPort: vi.fn(), startHost: vi.fn(),
       getRemoteProfile: vi.fn().mockResolvedValue({ url: "", secret: "" }),
-      saveRemoteProfile: vi.fn(), forgetRemoteProfile: vi.fn()
+      saveRemoteProfile: vi.fn(), compare: vi.fn().mockResolvedValue({ plan: [] }), forgetRemoteProfile: vi.fn()
     };
     await renderPeerSyncSettings(root.element(), service as unknown as PeerSyncService, refresh);
     await change(root, "Local host port", "45000");
@@ -151,9 +151,34 @@ describe("shared sync and analytics panels", () => {
     expect(service.startHost).toHaveBeenCalledOnce();
     expect(refresh).toHaveBeenCalledOnce();
     await change(root, "Connection detail", "http://192.168.1.20:43887#abcdefghijklmnop");
+    expect(service.saveRemoteProfile).not.toHaveBeenCalled();
+    await root.button("Connect").onclick!();
     expect(service.saveRemoteProfile).toHaveBeenCalledWith("http://192.168.1.20:43887", "abcdefghijklmnop");
+    await root.button("Change connection").onclick!();
     await root.button("Forget paired device").onclick!();
     expect(service.forgetRemoteProfile).toHaveBeenCalledOnce();
+  });
+
+  it("groups analytics by category and averages only eligible habits", async () => {
+    const store = makeStore();
+    const summary = await loadAnalyticsSummaryData({
+      ...store,
+      allLogsForYear: async () => new Map()
+    } as unknown as HabitStore, 2025);
+    const first = summary.habits[0];
+    const entry = (category: string, totalDays: number, consistencyRate: number) => ({
+      habit: { ...first.habit, category },
+      stats: { ...first.stats, totalDays, consistencyRate }
+    });
+    const root = new Element();
+    renderAnalyticsPanel(root.element(), { ...summary, habits: [
+      entry("", 1, 1), entry("Fitness", 10, 0.8), entry(" fitness ", 1, 0.4),
+      entry("Fitness", 0, 0), entry("Study", 0, 0)
+    ] });
+    const headings = root.all().filter(node => node.cls === "temperans-analytics-group");
+    expect(headings.map(node => node.children.map(child => child.textContent))).toEqual([
+      ["Fitness", "60% average consistency"], ["Study", "No eligible habits yet"], ["Uncategorized", "100% average consistency"]
+    ]);
   });
 
   it("preserves each analytics entry point's peak date display", async () => {
