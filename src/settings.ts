@@ -510,7 +510,7 @@ export async function renderHabitsConfiguration(
   renderActionCard(container, {
     icon: "plus-circle",
     title: "Create a new habit",
-    description: "Define a positive build habit, avoidance habit, or zero-goal metric tracker.",
+    description: "Define a build habit, avoidance habit, or metric tracker.",
     onClick: onAddHabit
   });
 

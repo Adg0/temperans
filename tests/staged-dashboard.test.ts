@@ -10,6 +10,7 @@ import { emptyDailyLog } from "../src/log-schema";
 import { evaluateDailyLog, evaluatePeriodGoal } from "../src/evaluation";
 import { calculateHabitAnalytics } from "../src/analytics";
 import { abortable } from "../src/async";
+import { categoryFilterValue, selectedCategory, validDashboardFilter } from "../src/dashboard/filter";
 
 function fixture(ids: string[] = ["header", "stats", "calendar", "day-detail"]) {
   const root = new Element();
@@ -125,6 +126,7 @@ it("defers an offscreen surface and resumes only when visible", async () => {
 
 it("bounds real log reads at each visible stage", async () => {
   const f = fixture(); const vault = memoryVault();
+  f.ctx.settings.habits[0].category = "Fitness";
   const metadata = new Map<string, any>();
   for (const date of daysInYear(2024)) {
     const fm = { temperans: "habit-log", temperans_schema: 3, date, a: { value: 1, source: "manual" } };
@@ -135,8 +137,61 @@ it("bounds real log reads at each visible stage", async () => {
   f.ctx.host.store = new HabitStore(vault.app, "Habit Logs");
   const reads: Record<string, number> = {};
   for (const entry of f.entries) entry.widget.render.mockImplementation(() => { reads[entry.widget.id] = vault.vault.read.mock.calls.length; });
-  await new StagedDashboard(f.entries, f.ctx, f.controller.signal).run();
+  const staged = new StagedDashboard(f.entries, f.ctx, f.controller.signal);
+  await staged.run();
   expect(reads).toEqual({ header: 0, "day-detail": 1, calendar: 15, stats: 75 });
+  const rangeReads = vi.spyOn(f.ctx.host.store, "logsForDates");
+  const evaluate = vi.spyOn(f.ctx.host.store, "evaluate");
+  await staged.selectFilter(categoryFilterValue("Fitness"));
+  await staged.selectFilter("overall");
+  expect(rangeReads).not.toHaveBeenCalled();
+  expect(evaluate).not.toHaveBeenCalled();
+  expect(vault.vault.read).toHaveBeenCalledTimes(75);
+});
+
+it("keeps period dependencies in scope and only reads missing dates on a filter change", async () => {
+  const f = fixture(["day-detail"]);
+  const daily = f.ctx.settings.habits[0];
+  daily.category = "Fitness";
+  f.ctx.settings.habits.push({ ...daily, id: "weekly", cadence: "weekly" },
+    { ...daily, id: "annual", cadence: "annual", category: "Study" });
+  f.ctx.habitFilter = daily.id;
+  await f.renderer.run();
+  f.store.logsForDates.mockClear();
+  await f.renderer.selectFilter(categoryFilterValue("Fitness"));
+  expect(f.store.logsForDates.mock.calls.map(([dates]) => dates)).toEqual([
+    ["2024-03-11", "2024-03-12", "2024-03-13", "2024-03-14"]
+  ]);
+  expect(widgetDates("period-goals", f.ctx)).toEqual(widgetDates("day-periods", f.ctx));
+});
+
+it("applies the latest category when users switch during a pending history load", async () => {
+  const f = fixture(["header", "calendar", "stats"]);
+  const daily = f.ctx.settings.habits[0];
+  daily.category = "Fitness";
+  f.ctx.settings.habits.push({ ...daily, id: "read", category: "Study" });
+  f.store.logsForDates.mockImplementationOnce((_dates, signal) => abortable(new Promise(() => {}), signal));
+  const initial = expect(f.renderer.run()).rejects.toMatchObject({ name: "AbortError" });
+  await vi.waitFor(() => expect(f.store.logsForDates).toHaveBeenCalled());
+  const superseded = expect(f.renderer.selectFilter(categoryFilterValue("Fitness"))).rejects.toMatchObject({ name: "AbortError" });
+  await f.renderer.selectFilter(categoryFilterValue("Study"));
+  await Promise.all([initial, superseded]);
+  expect(f.ctx.habitFilter).toBe(categoryFilterValue("Study"));
+  expect(f.widget("stats").render).toHaveBeenCalledOnce();
+});
+
+it("distinguishes habit IDs, named categories and unassigned habits when validating the picker", () => {
+  const f = fixture();
+  const habit = f.ctx.settings.habits[0];
+  const habits = [{ ...habit, id: "fitness" }, { ...habit, category: " Fitness " },
+    { ...habit, id: "other", category: "Uncategorized" }];
+  for (const filter of ["fitness", categoryFilterValue("FITNESS"), categoryFilterValue(undefined), categoryFilterValue("Uncategorized")]) {
+    expect(validDashboardFilter(habits, filter)).toBe(filter);
+  }
+  expect(selectedCategory(habits, categoryFilterValue(undefined))?.label).toBe("No category");
+  expect(selectedCategory(habits, categoryFilterValue("Uncategorized"))?.label).toBe("Uncategorized");
+  expect(validDashboardFilter([habits[0]], categoryFilterValue("Fitness"))).toBe("overall");
+  expect(validDashboardFilter([habits[0]], categoryFilterValue(undefined))).toBe("overall");
 });
 
 it("does not cache older render data under a newer store revision", async () => {

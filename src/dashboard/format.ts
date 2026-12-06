@@ -68,8 +68,13 @@ export function formatStatValue(value: number, unit: string, habit?: HabitDefini
 
 export function targetLabel(target?: { min?: number; max?: number }, habit?: HabitDefinition): string {
   if (habit && isBooleanUnit(habit.unit)) return habit.type === "avoidance" ? "No occurrence" : "Done / not done";
-  if (habit?.type === "tracker") return "Zero-goal tracking";
   const format = (v: number) => formatValue(v, habit?.unit ?? "count", habit);
+  if (habit?.type === "tracker") {
+    if (target?.min !== undefined && target.max !== undefined) return `Reference ${format(target.min)}–${format(target.max)}`;
+    if (target?.min !== undefined) return `Reference ≥ ${format(target.min)}`;
+    if (target?.max !== undefined) return `Reference ≤ ${format(target.max)}`;
+    return "Tracking only";
+  }
   if (habit?.type === "avoidance") {
     const maxVal = target?.max ?? 0;
     return `max ${format(maxVal)}`;

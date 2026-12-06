@@ -40,6 +40,8 @@ export class Element {
   removeClass(cls: string) { this.cls = this.cls.split(" ").filter(c => c !== cls).join(" "); }
   toggleClass(cls: string, enabled: boolean) { if (enabled) this.addClass(cls); else this.removeClass(cls); }
   setAttribute(name: string, value: string) { this.attrs[name] = value; }
+  getAttribute(name: string) { return this.attrs[name] ?? null; }
+  removeAttribute(name: string) { delete this.attrs[name]; }
   addEventListener() {}
   all(): Element[] { return [this, ...this.children.flatMap(child => child.all())]; }
   find(predicate: (node: Element) => boolean): Element {

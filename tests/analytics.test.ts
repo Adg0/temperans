@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { calculateHabitAnalytics } from "../src/analytics";
+import { daysInMonth } from "../src/date";
 import { calculateGoalProgress, evaluateDailyLog, periodBounds } from "../src/evaluation";
 import { DailyLog, HabitDefinition, HabitSettings } from "../src/types";
 
@@ -290,6 +291,8 @@ describe("generic habit analytics engine", () => {
     expect(stats.consistencyRate).toBe(0.75);
     expect(stats.currentStreak).toBe(1); // 23 is clean
     expect(stats.bestStreak).toBe(2);    // 20 and 21
+    expect(calculateHabitAnalytics(habit, dates, logs, "2026-08-22")).toMatchObject({ currentStreak: 0, bestStreak: 2 });
+    expect(calculateHabitAnalytics(habit, dates, logs, "2027-01-01").currentStreak).toBe(1);
 
     // Verify daily evaluation score
     const settings: HabitSettings = { timezone: "UTC", habits: [habit] };
@@ -302,6 +305,23 @@ describe("generic habit analytics engine", () => {
     expect(slippedDayEval.completed).toBe(0);
     expect(slippedDayEval.eligible).toBe(1);
     expect(slippedDayEval.score).toBe(0);
+  });
+
+  it("counts clean avoidance weeks through the selected cutoff and breaks a streak as soon as the limit is exceeded", () => {
+    const habit: HabitDefinition = {
+      id: "scroll", name: "Scrolling", unit: "minutes", cadence: "weekly", enabled: true, type: "avoidance",
+      targetHistory: [{ effectiveDate: "2026-12-10", max: 10 }]
+    };
+    const dates = daysInMonth(2026, 12);
+    // The first week starts on Dec 7, but the habit only takes effect on Dec 10.
+    const logs = new Map([["2026-12-09", dummyLog({ scroll: 100 }, "2026-12-09")]]);
+    const stats = (today: string) => calculateHabitAnalytics(habit, dates, logs, today);
+    expect(stats("2026-12-13")).toMatchObject({ currentStreak: 0, bestStreak: 0, elapsedPeriods: 0 });
+    expect(stats("2027-01-04")).toMatchObject({ currentStreak: 3, bestStreak: 3, completedElapsedPeriods: 3, elapsedPeriods: 3 });
+    logs.set("2026-12-28", dummyLog({ scroll: 10 }, "2026-12-28"));
+    expect(stats("2026-12-28")).toMatchObject({ currentStreak: 3, bestStreak: 3 });
+    logs.set("2026-12-29", dummyLog({ scroll: 1 }, "2026-12-29"));
+    expect(stats("2026-12-29")).toMatchObject({ currentStreak: 0, bestStreak: 3 });
   });
 
   it("handles zero-goal metric trackers (does not affect daily score or streaks)", () => {

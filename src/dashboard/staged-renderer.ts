@@ -4,6 +4,7 @@ import { calculateHabitAnalytics, HabitAnalytics } from "../analytics";
 import { datesFromPeriodStart } from "../evaluation";
 import { daysInMonth } from "../date";
 import { emptyDailyLog } from "../log-schema";
+import { selectedCategory } from "./filter";
 import { DashboardWidget, WidgetContext } from "./types";
 
 export interface WidgetEntry {
@@ -16,11 +17,11 @@ const analyticsCache = new WeakMap<object, { revision: number; entries: Map<stri
 
 /** Expand dependencies before rendering: pending dates are never interpreted as zero. */
 export function widgetDates(id: string, ctx: WidgetContext, config?: Record<string, unknown>): string[] {
-  const selected = ctx.settings.habits.find(h => h.id === ctx.habitFilter);
-  const periodic = ctx.settings.habits.filter(h => h.enabled && h.cadence !== "daily");
   if (id === "header") return [];
   if (id === "day-detail" || id === "logger") return ctx.selectedDate ? [ctx.selectedDate] : [];
-  if (id === "day-periods") return ctx.selectedDate ? periodic.filter(h => ctx.habitFilter === "overall" || h.id === ctx.habitFilter)
+  const category = selectedCategory(ctx.settings.habits, ctx.habitFilter);
+  const periodic = (category?.habits ?? ctx.settings.habits).filter(h => h.enabled && h.cadence !== "daily");
+  if (id === "day-periods") return ctx.selectedDate ? periodic.filter(h => category || ctx.habitFilter === "overall" || h.id === ctx.habitFilter)
     .flatMap(h => datesFromPeriodStart(ctx.selectedDate!, h.cadence)) : [];
   if (id === "period-goals") {
     const cadences = Array.isArray(config?.cadences) ? new Set(config.cadences.map(c => String(c).toLowerCase().trim())) : null;
@@ -28,6 +29,7 @@ export function widgetDates(id: string, ctx: WidgetContext, config?: Record<stri
   }
   const mode = config?.mode === "month" || config?.mode === "year" ? config.mode : ctx.calendarMode ?? (ctx.isCompact ? "month" : "year");
   const dates = (id === "calendar" && mode === "month" ? daysInMonth(ctx.year, ctx.month) : ctx.dates).filter(date => date <= ctx.today);
+  const selected = ctx.settings.habits.find(h => h.id === ctx.habitFilter);
   // A week beginning in December contributes to January's period totals.
   const dependencies = id === "calendar" || id === "stats" ? selected ? [selected] : [] : periodic;
   return [...new Set([...dates, ...dependencies.filter(h => h.cadence !== "daily").flatMap(h => dates.length ? datesFromPeriodStart(dates[0], h.cadence) : [])])];
@@ -62,13 +64,18 @@ export class StagedDashboard {
   private loaded = new Set<string>();
   private revision: number;
   private dayRequest = new AbortController();
+  private renderRequest = new AbortController();
+  private rendering = Promise.resolve();
   private store: WidgetContext["host"]["store"];
   constructor(readonly entries: WidgetEntry[], readonly ctx: WidgetContext, private signal: AbortSignal) {
     this.store = ctx.host.store;
     this.revision = this.store.dataRevision;
-    signal.addEventListener("abort", () => this.dayRequest.abort(), { once: true });
+    signal.addEventListener("abort", () => {
+      this.renderRequest.abort();
+      this.dayRequest.abort();
+    }, { once: true });
   }
-  private async ensure(dates: string[], signal = this.signal): Promise<void> {
+  private async ensure(dates: string[], signal: AbortSignal): Promise<void> {
     checkAbort(signal); checkAbort(this.signal);
     if (this.store !== this.ctx.host.store) throw new DOMException("Loading cancelled", "AbortError");
     const missing = [...new Set(dates)].filter(date => !this.loaded.has(date));
@@ -83,12 +90,12 @@ export class StagedDashboard {
       this.loaded.add(date);
     }
   }
-  private async paint(entry: WidgetEntry): Promise<void> {
-    checkAbort(this.signal);
+  private async paint(entry: WidgetEntry, signal: AbortSignal): Promise<void> {
+    checkAbort(signal);
     entry.container.removeClass("is-loading"); entry.container.setAttribute("aria-busy", "false");
     if (entry.ready && entry.widget.update) await entry.widget.update(entry.container, this.ctx, entry.config);
     else await entry.widget.render(entry.container, this.ctx, entry.config);
-    checkAbort(this.signal); entry.ready = true;
+    checkAbort(signal); entry.ready = true;
   }
   private placeholder(entry: WidgetEntry): void {
     entry.container.empty(); entry.container.addClass("is-loading");
@@ -109,11 +116,11 @@ export class StagedDashboard {
       if (date !== this.ctx.selectedDate) return;
       this.ctx.periodsError = false;
       this.ctx.periodsPending = periods.some(day => !this.loaded.has(day));
-      for (const entry of entries) await this.paint(entry);
+      for (const entry of entries) await this.paint(entry, signal);
     } catch (error) {
       if (!isAbort(error)) {
         this.ctx.periodsError = true;
-        for (const entry of entries.filter(entry => entry.ready)) await this.paint(entry);
+        for (const entry of entries.filter(entry => entry.ready)) await this.paint(entry, signal);
         throw error;
       }
     }
@@ -124,29 +131,59 @@ export class StagedDashboard {
     for (const entry of this.entries.filter(e => e.widget.id === "day-detail" || e.widget.id === "logger")) {
       if (!this.loaded.has(date)) { entry.ready = false; this.placeholder(entry); }
     }
-    await this.day(false); await this.day(true);
+    const signal = this.dayRequest.signal;
+    await this.day(false);
+    if (!signal.aborted && this.ctx.periodsPending) await this.day(true);
   }
-  async run(): Promise<void> {
+  run(): Promise<void> {
+    this.rendering = this.renderWidgets(this.renderRequest.signal);
+    return this.rendering;
+  }
+
+  selectFilter(filter: string): Promise<void> {
+    if (this.store !== this.ctx.host.store || this.revision !== this.store.dataRevision) return this.ctx.onRefresh();
+    this.renderRequest.abort();
+    this.dayRequest.abort();
+    const request = this.renderRequest = new AbortController();
+    this.dayRequest = new AbortController();
+    // Finish any in-flight widget paint before reusing its DOM and evaluated dates.
+    this.rendering = this.rendering.catch(() => {}).then(() => {
+      checkAbort(this.signal);
+      checkAbort(request.signal);
+      this.ctx.habitFilter = filter;
+      this.ctx.analytics = new Map();
+      return this.renderWidgets(request.signal);
+    });
+    return this.rendering;
+  }
+
+  private async renderWidgets(signal: AbortSignal): Promise<void> {
     try {
+      checkAbort(this.signal);
       for (const entry of this.entries) {
-        if (entry.widget.id === "header") await this.paint(entry);
-        else { entry.ready = false; this.placeholder(entry); }
+        if (entry.widget.id === "header") await this.paint(entry, signal);
+        else if (!entry.ready || widgetDates(entry.widget.id, this.ctx, entry.config).some(date => !this.loaded.has(date))) {
+          entry.ready = false; this.placeholder(entry);
+        }
       }
       // Give the host a chance to paint controls before discovery or parsing starts.
-      await yieldToHost(); checkAbort(this.signal);
+      await yieldToHost(); checkAbort(signal);
       await this.day(false);
       for (const entry of this.entries.filter(e => e.widget.id === "calendar")) {
-        await this.ensure(widgetDates("calendar", this.ctx, entry.config)); await this.paint(entry);
+        await this.ensure(widgetDates("calendar", this.ctx, entry.config), signal); await this.paint(entry, signal);
       }
-      await this.day(true);
+      checkAbort(signal);
+      if (this.ctx.periodsPending) await this.day(true);
       for (const entry of this.entries.filter(e => !["header", "day-detail", "logger", "calendar"].includes(e.widget.id))) {
-        await this.ensure(widgetDates(entry.widget.id, this.ctx, entry.config));
-        if (entry.widget.id === "stats" && this.ctx.habitFilter !== "overall") this.ctx.analytics = await analyticsFor(this.ctx, this.signal, this.revision);
-        await this.paint(entry);
+        await this.ensure(widgetDates(entry.widget.id, this.ctx, entry.config), signal);
+        if (entry.widget.id === "stats" && this.ctx.settings.habits.some(habit => habit.id === this.ctx.habitFilter) && this.ctx.habitFilter !== "overall") {
+          this.ctx.analytics = await analyticsFor(this.ctx, signal, this.revision);
+        }
+        await this.paint(entry, signal);
       }
-      checkAbort(this.signal);
+      checkAbort(signal);
     } catch (error) {
-      if (isAbort(error) || this.signal.aborted) throw error;
+      if (isAbort(error) || signal.aborted || this.signal.aborted) throw error;
       for (const entry of this.entries.filter(e => !e.ready)) {
         entry.container.empty(); entry.container.removeClass("is-loading"); entry.container.setAttribute("aria-busy", "false");
         entry.container.createDiv({ cls: "temperans-loading-status", text: "Could not load habit data." });

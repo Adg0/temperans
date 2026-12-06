@@ -1,13 +1,21 @@
 import { App, Notice, setIcon, setTooltip } from "obsidian";
 import { saveAnalyticsExport } from "./analytics-export";
 import type { HabitStore } from "./data";
-import type { AnalyticsSummaryData } from "./analytics-panel";
+import type { AnalyticsReport } from "./analytics-report";
+
+const displayedReports = new WeakMap<HTMLElement, AnalyticsReport>();
+
+export function visibleAnalyticsReport(doc: Document): AnalyticsReport | undefined {
+  const triggers = doc.querySelectorAll<HTMLElement>(".temperans-analytics-share-trigger");
+  const trigger = triggers[triggers.length - 1];
+  return trigger && displayedReports.get(trigger);
+}
 
 export function renderAnalyticsShareActions(
   parent: HTMLElement,
   app: App,
   store: HabitStore,
-  summary: AnalyticsSummaryData
+  summary: AnalyticsReport
 ): void {
   const section = parent.createDiv({ cls: "temperans-analytics-share" });
   const shareButton = section.createEl("button", {
@@ -21,6 +29,7 @@ export function renderAnalyticsShareActions(
   });
   setTooltip(shareButton, "Share analytics summary");
   setIcon(shareButton, "share");
+  displayedReports.set(shareButton, summary);
 
   const menu = section.createDiv({ cls: "temperans-analytics-share-menu" });
   menu.setAttribute("role", "menu");
@@ -32,7 +41,7 @@ export function renderAnalyticsShareActions(
   let outsidePointerListener: ((event: PointerEvent) => void) | undefined;
   const menuButtons = [jsonButton, csvButton];
   const setOpen = (open: boolean): void => {
-    if (section.hasClass("is-open") === open) return;
+    if (section.classList.contains("is-open") === open) return;
     section.toggleClass("is-open", open);
     shareButton.setAttribute("aria-expanded", String(open));
     if (open) {
@@ -46,7 +55,7 @@ export function renderAnalyticsShareActions(
     }
   };
 
-  shareButton.onclick = () => setOpen(!section.hasClass("is-open"));
+  shareButton.onclick = () => setOpen(!section.classList.contains("is-open"));
   shareButton.onkeydown = (event) => {
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -55,7 +64,7 @@ export function renderAnalyticsShareActions(
     }
   };
   section.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && section.hasClass("is-open")) {
+    if (event.key === "Escape" && section.classList.contains("is-open")) {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);

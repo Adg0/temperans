@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HabitDefinition } from "../src/types";
 import type { WidgetContext } from "../src/dashboard/types";
 import { LoggerWidget, resolveLoggerHabits } from "../src/dashboard/widgets/logger-widget";
+import { categoryFilterValue } from "../src/dashboard/filter";
 import { Element } from "./helpers/obsidian-ui";
 
 const habit = (id: string, category?: string, enabled = true): HabitDefinition => ({
@@ -33,6 +34,12 @@ describe("category logger selection", () => {
   it("preserves existing filters when no category is assigned", () => {
     expect(ids()).toEqual(["pullups", "reading", "running", "hydration"]);
     expect(ids({ category: " " }, { habitFilter: "reading" })).toEqual(["reading"]);
+  });
+
+  it("keeps a dashboard logger inside the selected category, including when it specifies habit IDs", () => {
+    const filter = { habitFilter: categoryFilterValue("Fitness") };
+    expect(ids(undefined, filter)).toEqual(["pullups", "running"]);
+    expect(ids({ habits: ["running", "reading"] }, filter)).toEqual(["running"]);
   });
 
   it("renders an empty message for unmatched categories without opening an unfiltered logger", async () => {

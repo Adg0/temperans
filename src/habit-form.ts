@@ -6,6 +6,7 @@ import { HabitStore } from "./data";
 import { todayInZone } from "./date";
 import { createTemperansDropdown } from "./dropdown";
 import { normalizeHabitCategory } from "./habit-category";
+import { parseReferenceFields, referenceFields, renderReferenceFields } from "./tracker-reference";
 import { EndpointConfig, HabitCadence, HabitDefinition, HabitDisplayFormat, RESERVED_HABIT_IDS, TargetVersion } from "./types";
 
 function slugify(name: string): string {
@@ -42,6 +43,7 @@ export async function renderAddHabitForm(
   let isSessionHabit = preset?.archetype === "session";
   let minimum = preset?.min !== undefined ? String(preset.min) : "30";
   let maximum = preset?.max !== undefined ? String(preset.max) : "";
+  const reference = referenceFields(preset?.archetype === "tracker" ? preset : undefined);
   let presetEndpoint: EndpointConfig | undefined = preset?.endpoint;
   let presetDisplayFormat: HabitDisplayFormat | undefined = preset?.displayFormat;
 
@@ -104,7 +106,11 @@ export async function renderAddHabitForm(
     if (name) input.setValue(name);
     input
       .setPlaceholder("e.g. Daily reading, No sugar, Body weight")
-      .onChange((value) => { name = value; });
+      .onChange((value) => {
+        const wasSleep = slugify(name) === "sleep";
+        name = value;
+        if (habitCategory === "tracker" && wasSleep !== (slugify(name) === "sleep")) updateDynamicTargetCard();
+      });
   });
 
   new Setting(detailsCard).setName("Category").setDesc("Optional.")
@@ -155,8 +161,9 @@ export async function renderAddHabitForm(
 
   const updateDynamicTargetCard = () => {
     targetBody.empty();
+    const effectiveUnit = selectedUnitChoice === "custom" ? (customUnitValue || "count") : selectedUnitChoice;
 
-    if (isBooleanUnit(selectedUnitChoice === "custom" ? customUnitValue : selectedUnitChoice)) {
+    if (isBooleanUnit(effectiveUnit)) {
       targetBody.createEl("p", {
         cls: "temperans-subpage-card-desc",
         text: habitCategory === "avoidance" ? "Record whether it occurred. No occurrence meets the goal."
@@ -174,10 +181,8 @@ export async function renderAddHabitForm(
           input.inputEl.step = "any";
         });
     } else if (habitCategory === "tracker") {
-      targetBody.createEl("p", {
-        cls: "temperans-subpage-card-desc",
-        text: "Zero-goal habit: logs numerical values without a goal. Missing a day will never break your streaks or lower your completion score."
-      });
+      const duration = presetDisplayFormat === "duration" || (slugify(name) === "sleep" && !existingIds.has("sleep"));
+      renderReferenceFields(targetBody, reference, duration ? "minutes" : effectiveUnit);
     } else {
       new Setting(targetBody)
         .setName("Minimum target")
@@ -231,7 +236,9 @@ export async function renderAddHabitForm(
       targetHistory = [{ effectiveDate: todayInZone(settings.timezone), max }];
     } else if (habitCategory === "tracker") {
       finalType = "tracker";
-      targetHistory = [{ effectiveDate: todayInZone(settings.timezone) }];
+      const bounds = booleanUnit ? {} : parseReferenceFields(reference);
+      if (!bounds) return new Notice("Use nonnegative reference values with the maximum at or above the minimum.");
+      targetHistory = [{ effectiveDate: todayInZone(settings.timezone), ...bounds }];
     } else {
       finalType = isSessionHabit ? "session" : "metric";
       const min = Number(minimum);

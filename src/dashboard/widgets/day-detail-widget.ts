@@ -1,9 +1,11 @@
 import { groupByHabitCategory } from "../../habit-category";
 import { refreshInBackground } from "../background-refresh";
+import { selectedCategory } from "../filter";
 import { setIcon } from "obsidian";
 import { formatDate } from "../../date";
 import { evaluatePeriodGoal, typingDurationSeconds, typingTestCount } from "../../evaluation";
 import { formatTypingDuration } from "../../durations";
+import { emptyDailyLog } from "../../log-schema";
 import { HabitLogModal } from "../../modals";
 import { renderSourceIcon } from "../../source-icon";
 import { formatValue, targetLabel } from "../format";
@@ -66,17 +68,12 @@ export class DayDetailWidget implements DashboardWidget {
       return;
     }
 
-    const log = ctx.logs.get(date) ?? {
-      date,
-      metrics: {},
-      metricSources: {},
-      metricNotes: {},
-      sessions: {},
-      typing: { manualTests: 0, manualDurationSeconds: 0, imported: [] },
-      reading: []
-    };
+    const log = ctx.logs.get(date) ?? emptyDailyLog(date);
 
-    const filterSet = ctx.habitFilters && ctx.habitFilters.length > 0
+    const category = selectedCategory(ctx.settings.habits, ctx.habitFilter);
+    const filterSet = category
+      ? category.habitIds
+      : ctx.habitFilters && ctx.habitFilters.length > 0
       ? new Set(ctx.habitFilters)
       : ctx.habitFilter !== "overall"
       ? new Set([ctx.habitFilter])
@@ -105,11 +102,12 @@ export class DayDetailWidget implements DashboardWidget {
     const detail = scroll.createDiv({ cls: "temperans-day-detail" });
     const daily = evaluation.habits.filter((item) =>
       item.habit.enabled &&
-      item.habit.cadence === "daily" &&
+      (item.habit.cadence === "daily" || item.habit.type === "tracker") &&
       (!filterSet || filterSet.has(item.habit.id))
     );
     const periodic = ctx.settings.habits.filter((h) =>
       h.enabled &&
+      h.type !== "tracker" &&
       h.cadence !== "daily" &&
       (!filterSet || filterSet.has(h.id))
     );
@@ -123,12 +121,13 @@ export class DayDetailWidget implements DashboardWidget {
     const showNotes = config?.showNotes !== false;
 
     const renderRow = (list: HTMLElement, item: HabitEvaluation): void => {
-      const isPeriodic = item.habit.cadence !== "daily";
+      const isPeriodic = item.habit.cadence !== "daily" && item.habit.type !== "tracker";
       const row = list.createDiv({ cls: `temperans-detail-row is-${item.status}` });
       row.createSpan({ text: isPeriodic ? `${item.habit.name} (${item.habit.cadence})` : item.habit.name, cls: "temperans-detail-name" });
       const valueSpan = row.createSpan({ cls: "temperans-detail-value" });
       const booleanUnit = isBooleanUnit(item.habit.unit);
-      const actual = !isPeriodic && item.habit.id === "typing" && !booleanUnit ? typingSummary(log) : formatValue(item.value, item.habit.unit, item.habit);
+      const actual = item.habit.type === "tracker" && log.metrics[item.habit.id] === undefined
+        ? "—" : !isPeriodic && item.habit.id === "typing" && !booleanUnit ? typingSummary(log) : formatValue(item.value, item.habit.unit, item.habit);
       valueSpan.createSpan({ text: booleanUnit ? actual : `${actual} / ${targetLabel(item.target, item.habit)}` });
       const source = log.metricSources[item.habit.id];
       if (source && source !== "manual") {
@@ -139,9 +138,13 @@ export class DayDetailWidget implements DashboardWidget {
       if (showNotes && note) list.createDiv({ cls: "temperans-detail-note", text: note });
     };
     const periodItems = ctx.periodsPending ? [] : periodic.map(h => evaluatePeriodGoal(h, date, ctx.logs));
-    const groups = groupByHabitCategory([...daily, ...periodItems], item => item.habit.category);
-    if (groups.some(group => group.label)) {
+    const groups = category
+      ? [{ label: category.label, items: daily }]
+      : groupByHabitCategory([...daily, ...periodItems], item => item.habit.category);
+    const showCategoryHeadings = groups.some(group => group.label);
+    if (showCategoryHeadings) {
       for (const group of groups) {
+        if (!group.items.length) continue;
         const section = detail.createDiv({ cls: "temperans-detail-list" });
         const heading = section.createDiv({ cls: "temperans-category-heading" });
         heading.createEl("h4", { text: group.label });
@@ -155,11 +158,11 @@ export class DayDetailWidget implements DashboardWidget {
     } else {
       const list = detail.createDiv({ cls: "temperans-detail-list" });
       for (const item of daily) renderRow(list, item);
-      if (periodItems.length) {
-        const goals = detail.createDiv({ cls: "temperans-detail-period-goals" });
-        goals.createEl("strong", { text: "Period goals" });
-        for (const item of periodItems) renderRow(goals, item);
-      }
+    }
+    if (periodItems.length && (category || !showCategoryHeadings)) {
+      const goals = detail.createDiv({ cls: "temperans-detail-period-goals" });
+      goals.createEl("strong", { text: "Period goals" });
+      for (const item of periodItems) renderRow(goals, item);
     }
 
     if (periodic.length && ctx.periodsPending) {

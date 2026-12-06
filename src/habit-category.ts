@@ -19,6 +19,9 @@ export function groupByHabitCategory<T>(items: T[], categoryOf: (item: T) => unk
     else groups.set(key, { label, items: [item] });
   }
   const result = [...groups.values()];
-  if (unassigned.length) result.push({ label: groups.size ? "Uncategorized" : "", items: unassigned });
+  if (unassigned.length) {
+    const label = groups.has("uncategorized") ? "No category" : "Uncategorized";
+    result.push({ label: groups.size ? label : "", items: unassigned });
+  }
   return result;
 }

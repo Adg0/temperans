@@ -1,6 +1,5 @@
 import { ActionCard, renderActionCard, renderSubpageHeader } from "./ui";
-import { loadAnalyticsSummaryData, renderAnalyticsPanel } from "./analytics-panel";
-import { renderAnalyticsShareActions } from "./analytics-share";
+import { mountAnalyticsReport } from "./analytics-panel";
 import { PeerSyncService } from "./peer-sync/service";
 import { HealthConnectImportSummary } from "./integrations/health-connect";
 import { renderAddHabitForm } from "./habit-form";
@@ -32,6 +31,7 @@ export class DashboardActionsModal extends Modal {
   private currentView: ActionsView = "menu";
   private previousHabitView: ActionsView = "menu";
   private selectedPreset?: HabitPreset;
+  private disposeReport?: () => void;
 
   constructor(
     app: App,
@@ -48,6 +48,8 @@ export class DashboardActionsModal extends Modal {
 
   private render(): void {
     const { contentEl } = this;
+    this.disposeReport?.();
+    this.disposeReport = undefined;
     contentEl.empty();
 
     if (this.currentView === "menu") {
@@ -57,7 +59,8 @@ export class DashboardActionsModal extends Modal {
     } else if (this.currentView === "sync-hub") {
       this.renderSyncHub(contentEl);
     } else if (this.currentView === "analytics") {
-      void this.renderAnalytics(contentEl);
+      const header = this.renderSubpageHeader(contentEl, "Habit analytics");
+      this.disposeReport = mountAnalyticsReport(contentEl, header, this.app, this.host.store, false);
     } else if (this.currentView === "add-habit") {
       void this.renderAddHabit(contentEl);
     } else if (this.currentView === "presets") {
@@ -129,7 +132,7 @@ export class DashboardActionsModal extends Modal {
       {
         icon: "bar-chart-2",
         title: "Analytics summary",
-        description: "Review consistency rates, streaks, total volume, and averages across tasks.",
+        description: "Review weekly, monthly, and yearly habit reports.",
         onClick: () => {
           this.currentView = "analytics";
           this.render();
@@ -147,7 +150,7 @@ export class DashboardActionsModal extends Modal {
       {
         icon: "plus-circle",
         title: "Add a habit",
-        description: "Create a build habit, negative/avoidance habit, or zero-goal tracker.",
+        description: "Create a build habit, avoidance habit, or metric tracker.",
         onClick: () => {
           this.previousHabitView = "menu";
           this.selectedPreset = undefined;
@@ -211,24 +214,11 @@ export class DashboardActionsModal extends Modal {
     renderHealthConnectPanel(container, async (weekEnding) => this.host.importHealthConnect?.(weekEnding), this.onTasksChanged, this.host.healthConnectPathControl?.());
   }
 
-  private async renderAnalytics(container: HTMLElement): Promise<void> {
-    const year = new Date().getFullYear();
-    const header = this.renderSubpageHeader(
-      container,
-      `Habit analytics — ${year}`,
-      "Comprehensive consistency rates, volume, averages, and streaks across all enabled habits."
-    );
-
-    const summary = await loadAnalyticsSummaryData(this.host.store, year);
-    if (summary.habits.length) renderAnalyticsShareActions(header, this.app, this.host.store, summary);
-    renderAnalyticsPanel(container, summary, false);
-  }
-
   private async renderAddHabit(container: HTMLElement): Promise<void> {
     renderSubpageHeader(
       container,
       "Add a habit",
-      "Configure a positive build habit, negative/avoidance habit, or zero-goal metric tracker.",
+      "Configure a build habit, avoidance habit, or metric tracker.",
       this.previousHabitView === "configure-habits" ? "Back to habits" : "Back to actions",
       () => {
         this.currentView = this.previousHabitView;
@@ -298,6 +288,7 @@ export class DashboardActionsModal extends Modal {
   }
 
   onClose(): void {
+    this.disposeReport?.();
     this.contentEl.empty();
   }
 }

@@ -24,16 +24,24 @@ Open **Settings → Temperans Habits → Configure habits** to add a habit or ed
 | --- | --- |
 | Did I stretch today? | Choose a build habit with the **Boolean (done / not done)** unit. The Done toggle saves immediately. |
 | How many pages did I read this week? | Choose **pages**, a weekly cadence, and a minimum target. Enable multi-entry sessions to record individual books or sittings. |
-| Did I stay within my limit? | Choose an avoidance habit and a maximum. A zero or unlogged day counts as clean when the limit is zero. |
-| How has my weight changed? | Choose a metric tracker with a unit such as **kg**. You can log values without setting a target. |
+| Did I stay within my limit? | Choose an avoidance habit and a maximum. Log occurrences as they happen. A blank day counts as zero toward the limit. Choose **Clean Day (0)** if you want to record that day explicitly. |
+| How has my weight changed? | Choose a metric tracker with a unit such as **kg**. Add an optional reference range to see how often your readings fall within it. |
 
 Set a **Category** to keep related habits together. For example, give both Stretching and Pull-ups the category **Fitness**. Drag the grip beside a habit to change its order. Removing a habit from settings preserves its past journal entries.
 
 ## Review your progress
 
-Select a date on the heatmap to see each category’s completed and eligible habits. Choose an individual habit in the dashboard picker to see its volume, consistency, and streak. Weekly, monthly, quarterly, and annual goals follow their calendar periods.
+Choose a category in the dashboard picker to see how many of its active daily goals you met each day. Select a date to see which goals contributed, or choose an individual habit for its volume, consistency, and streak. Periodic goals show progress over their own calendar periods.
 
-For a longer view, run **Temperans Habits: Open habit analytics summary**. Each category shows the average consistency of its eligible habits, giving each habit equal weight. **Avg / active day** answers “How much did I do on days I logged?” The cadence average tells you how much you did per week, month, or other scheduled period. Use the share menu to save the summary as JSON or CSV.
+Run **Temperans Habits: Open habit analytics summary** to see the current week from Monday through today. Switch to **Month** or **Year** for a longer view, use the arrows to browse earlier periods, or choose a category. Expand a habit in the weekly report to see its daily entries.
+
+The month-to-date report compares the days elapsed this month with the same span at the start of the previous month.
+
+For a habit such as pull-ups, **Avg / active day** shows how much you did on training days. Monthly volume includes reps logged during the month. Weekly goals count toward the month in which the week ends. For a measurement such as weight, the report shows your observed range and how many recorded days fell within the reference target in effect that day.
+
+A daily avoidance streak includes today while you are within your limit. A weekly or monthly avoidance streak gains a week or month when that period closes within its limit. Going over the limit breaks the streak immediately.
+
+Use **Share** to save the selected period and category as JSON or CSV. The version 2 export includes the reporting and comparison dates once, in the JSON report or in the CSV’s accompanying metadata file.
 
 ## Put a logger in a note
 
@@ -92,7 +100,7 @@ To change targets or add a historic target revision manually, edit `Habit Logs/S
     - effectiveDate: 2026-08-21
       max: 0
 
-# 3. Zero-goal metric tracker
+# 3. Metric tracker with an optional reference range
 - id: weight
   name: Body Weight
   unit: kg
@@ -101,6 +109,8 @@ To change targets or add a historic target revision manually, edit `Habit Logs/S
   type: tracker
   targetHistory:
     - effectiveDate: 2026-08-21
+      min: 72
+      max: 74
 ```
 
 </details>
@@ -196,7 +206,7 @@ Both `habits` and `date` are optional filters. Without a habit or category filte
 
 Category matching ignores capitalization and surrounding whitespace. With a category alone, the logger includes enabled habits in their `Settings.md` order. If you also provide `habit` or `habits`, it includes only selected habits that belong to the category, in the order you specify. An unmatched category displays an empty message.
 
-You can also put `category` on an individual logger widget (alongside `widget: logger`, or inside its `config`). A widget's category overrides the codeblock's category. Categories currently filter logger widgets only.
+You can also put `category` on an individual logger widget (alongside `widget: logger`, or inside its `config`). A widget's category overrides the codeblock's category. The `category` codeblock option applies to logger widgets.
 
 Or embed a full live dashboard with heatmaps and statistics:
 

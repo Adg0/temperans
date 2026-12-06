@@ -1,6 +1,6 @@
 {
   "name": "temperans-habits",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Track habits in Markdown with manual logging, API integrations, and Health Connect metrics. Review progress in a customizable dashboard and sync across devices.",
   "private": true,
   "scripts": {

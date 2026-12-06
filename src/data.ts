@@ -99,7 +99,8 @@ function cloneDefaults(startDate?: string): HabitDefinition[] {
 }
 
 function numberOrUndefined(value: unknown): number | undefined {
-  const number = typeof value === "number" ? value : Number(value);
+  if (typeof value !== "number" && !(typeof value === "string" && value.trim())) return undefined;
+  const number = Number(value);
   return Number.isFinite(number) ? number : undefined;
 }
 
@@ -313,7 +314,7 @@ Each entry in \`habits:\` is an object defining a trackable habit:
 - \`type\`: *(string, default: "quantity")*
   - \`quantity\`: Standard positive build habit where higher amounts indicate progress towards a target.
   - \`avoidance\`: Negative/quitting habit (e.g. sugar, smoking, social media). Missing/0 entry counts as 100% clean day; values above \`max\` count as a slip.
-  - \`tracker\`: Zero-goal metric tracker (e.g. body weight, blood pressure, mood). Missing days never penalize streaks or completion scores.
+  - \`tracker\`: Records measurements such as body weight or mood. Optional reference limits apply to reports. Tracker readings are excluded from goal scores.
   - \`session\`: Multi-entry activity (e.g. books, workouts, coding sessions) with titles, sub-units (pages, chapters, minutes, reps), and session notes.
 - \`unit\`: *(string, default: "count")* Unit of measurement. Supports standard units (\`pages\`, \`minutes\`, \`reps\`, \`steps\`, \`chapters\`, \`km\`, \`kg\`, \`kcal\`, \`hours\`, \`seconds\`, \`count\`) or any custom unit (\`pomodoros\`, \`cards\`, \`liters\`, \`glasses\`).
   - \`boolean\`: Done/not done entry, saved as \`value: true\` or \`value: false\`. Positive goals require completion once per cadence; avoidance goals require no occurrence. Numeric targets and quick increments are unnecessary.
@@ -610,7 +611,7 @@ endpoint:
         const previous = parseDailyLog(frontmatter, date);
         next = update(previous);
         if (next === previous) return contents;
-        return renderDocument(serializeDailyLog(next, frontmatter), body || `\n# Habit log — ${next.date}\n`);
+        return renderDocument(serializeDailyLog(next, frontmatter, previous), body || `\n# Habit log — ${next.date}\n`);
       };
       const existing = this.app.vault.getAbstractFileByPath(path);
       if (existing instanceof TFile) await this.app.vault.process(existing, transform);
@@ -635,22 +636,30 @@ endpoint:
     });
   }
 
-  async recordMetric(date: string, id: HabitId, amount: number | boolean, note?: string): Promise<DailyLog> {
+  /** A null amount clears a reading. Undefined edits only its note and preserves the current reading and source. */
+  async recordMetric(date: string, id: HabitId, amount: number | boolean | null | undefined, note?: string): Promise<DailyLog> {
     return this.updateLog(date, (log) => {
       const metricNotes = { ...log.metricNotes };
       const normalizedNote = normalizeNote(note);
       if (normalizedNote) metricNotes[id] = normalizedNote;
       else delete metricNotes[id];
+      if (amount === undefined) {
+        return log.metricNotes[id] === normalizedNote ? log : { ...log, metricNotes };
+      }
       const booleanValues = { ...log.booleanValues };
       if (typeof amount === "boolean") booleanValues[id] = amount;
       else delete booleanValues[id];
-      const updated: DailyLog = {
-        ...log,
-        metrics: { ...log.metrics, [id]: Math.max(0, Number(amount)) },
-        metricSources: { ...log.metricSources, [id]: "manual" },
-        metricNotes,
-        booleanValues
-      };
+      const metrics = { ...log.metrics };
+      const metricSources = { ...log.metricSources };
+      if (amount === null) {
+        if (metrics[id] === undefined && !metricSources[id] && log.metricNotes[id] === normalizedNote) return log;
+        delete metrics[id];
+        delete metricSources[id];
+      } else {
+        metrics[id] = Math.max(0, Number(amount));
+        metricSources[id] = "manual";
+      }
+      const updated: DailyLog = { ...log, metrics, metricSources, metricNotes, booleanValues };
       if (!Object.keys(booleanValues).length) delete updated.booleanValues;
       return updated;
     });

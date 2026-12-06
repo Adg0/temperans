@@ -212,6 +212,15 @@ button.temperans-dropdown-option.is-selected {
   font-weight: var(--font-medium);
 }
 
+.temperans-dropdown-menu [role="group"] > button.temperans-dropdown-option:first-child {
+  font-style: italic;
+  font-weight: var(--font-semibold);
+}
+
+.temperans-dropdown-menu [role="group"] > button.temperans-dropdown-option:not(:first-child) {
+  padding-inline-start: 1.5rem;
+}
+
 button.temperans-year {
   min-width: 3.25rem;
   padding: .15rem .35rem;
@@ -279,39 +288,38 @@ button.temperans-year {
 }
 
 .temperans-heatmap-layout {
+  --temperans-heatmap-gap: 3px;
   display: grid;
-  grid-template-columns: 2.3rem minmax(0, 1fr);
+  grid-template-columns: 2.3rem minmax(530px, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
-  gap: .45rem;
+  gap: .3rem .45rem;
   margin-top: 1rem;
   overflow-x: auto;
   max-height: min(11.5rem, 28vh);
 }
 
+.temperans-weekdays,
+.temperans-heatmap {
+  grid-row: 2;
+  grid-template-rows: repeat(7, max(7px, .625rem));
+  gap: var(--temperans-heatmap-gap);
+}
+
 .temperans-weekdays {
   grid-column: 1;
-  grid-row: 2;
-  height: auto;
   min-height: 0;
   display: grid;
-  grid-template-rows: repeat(7, 1fr);
   align-items: center;
   color: var(--text-muted);
   font-size: var(--font-smallest);
 }
 
-.temperans-heatmap-main {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: .3rem;
-  min-width: 530px;
-}
-
 .temperans-month-labels {
+  grid-column: 2;
+  grid-row: 1;
   display: grid;
   grid-template-columns: repeat(53, minmax(7px, 1fr));
+  column-gap: var(--temperans-heatmap-gap);
   color: var(--text-muted);
   font-size: var(--font-smallest);
   line-height: 1.2;
@@ -322,11 +330,10 @@ button.temperans-year {
 }
 
 .temperans-heatmap {
+  grid-column: 2;
   display: grid;
   grid-template-columns: repeat(53, minmax(7px, 1fr));
-  grid-template-rows: repeat(7, minmax(7px, 1fr));
   grid-auto-flow: column;
-  gap: 3px;
   width: 100%;
   min-height: 0;
 }
@@ -358,6 +365,10 @@ button.temperans-year {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, #fff 85%, var(--temperans-accent));
 }
 .temperans-day.is-future { opacity: .35; cursor: default; }
+.temperans-dashboard .temperans-day.is-ineligible {
+  background: transparent;
+  border-style: dashed;
+}
 .temperans-dashboard .temperans-day.intensity-1,
 .temperans-dashboard .temperans-legend-cell.intensity-1 { background-color: var(--temperans-one); }
 .temperans-dashboard .temperans-day.intensity-2,
@@ -724,6 +735,10 @@ button.temperans-edit-day:focus-visible {
   margin-top: .65rem;
 }
 
+.temperans-detail-list > .temperans-category-heading ~ :is(.temperans-detail-row, .temperans-detail-note) {
+  margin-inline-start: clamp(.5rem, 1.25%, .75rem);
+}
+
 .temperans-detail-row {
   display: flex;
   align-items: center;
@@ -821,6 +836,79 @@ button.temperans-edit-day:focus-visible {
 .temperans-analytics-header h2 {
   margin: 0;
 }
+.temperans-report-share {
+  margin-inline-start: auto;
+}
+.temperans-report-toolbar,
+.temperans-report-navigation,
+.temperans-report-modes {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+}
+.temperans-report-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .65rem 1rem;
+  margin-top: 1rem;
+}
+.temperans-report-modes {
+  padding: .2rem;
+  gap: .1rem;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+}
+.temperans-report-modes button {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+.temperans-report-modes button[aria-pressed="true"] {
+  background: var(--interactive-normal);
+  color: var(--text-normal);
+  box-shadow: var(--input-shadow);
+  font-weight: var(--font-semibold);
+}
+.temperans-report-navigation {
+  max-width: 100%;
+}
+.temperans-report-navigation button {
+  flex: none;
+  padding-inline: .45rem;
+}
+.temperans-report-period {
+  text-align: center;
+  font-weight: var(--font-semibold);
+}
+.temperans-report-context,
+.temperans-report-details {
+  font-size: var(--font-small);
+  color: var(--text-muted);
+}
+.temperans-report-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem;
+  margin-top: .5rem;
+}
+.temperans-report-caption select {
+  max-width: 100%;
+}
+.temperans-report-details {
+  border-top: 1px solid var(--background-modifier-border);
+  margin-top: .65rem;
+  padding-top: .4rem;
+}
+.temperans-report-details summary {
+  cursor: pointer;
+  color: var(--text-accent);
+}
+.temperans-report-details[open] summary {
+  margin-bottom: .45rem;
+}
 .temperans-analytics-share-trigger {
   display: inline-flex;
   align-items: center;
@@ -869,17 +957,8 @@ button.temperans-edit-day:focus-visible {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 0.85rem;
   margin-top: 0.85rem;
-  max-height: 65vh;
-  overflow-y: auto;
+  align-items: start;
 }
-.temperans-dropdown-group-label {
-  overflow-wrap: anywhere;
-  padding: .45rem .6rem .15rem;
-  color: var(--text-muted);
-  font-size: var(--font-ui-small);
-  font-weight: var(--font-semibold);
-}
-
 .temperans-analytics-group,
 .temperans-category-heading {
   grid-column: 1 / -1;
@@ -900,6 +979,10 @@ button.temperans-edit-day:focus-visible {
   font-size: var(--font-ui-medium);
 }
 
+.temperans-category-heading h4 {
+  font-style: italic;
+}
+
 .temperans-analytics-card {
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-m);
@@ -913,6 +996,8 @@ button.temperans-edit-day:focus-visible {
   border-bottom: 1px solid var(--background-modifier-border);
   padding-bottom: 0.4rem;
   margin-bottom: 0.6rem;
+  gap: .5rem;
+  overflow-wrap: anywhere;
 }
 .temperans-analytics-card-header h3 {
   margin: 0;
@@ -934,7 +1019,9 @@ button.temperans-edit-day:focus-visible {
 .temperans-analytics-row {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: baseline;
+  gap: .75rem;
+  overflow-wrap: anywhere;
   font-size: var(--font-small);
 }
 .temperans-analytics-label {
@@ -943,7 +1030,27 @@ button.temperans-edit-day:focus-visible {
 .temperans-analytics-val {
   font-weight: var(--font-semibold);
   color: var(--text-normal);
-  text-align: right;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.temperans-report-comparison summary {
+  cursor: pointer;
+}
+.temperans-report-comparison summary .temperans-analytics-label::after {
+  content: "";
+  display: inline-block;
+  margin-inline-start: .4em;
+  vertical-align: .1em;
+  border-left: .33em solid currentColor;
+  border-block: .25em solid transparent;
+}
+.temperans-report-comparison[open] summary .temperans-analytics-label::after {
+  transform: rotate(90deg);
+}
+.temperans-report-comparison > div {
+  padding-inline-start: .75rem;
+  margin-block-start: .25rem;
+  font-size: var(--font-small);
 }
 .temperans-third-party-sync-modal .modal-content {
   max-width: 42rem;

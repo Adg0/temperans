@@ -1,6 +1,7 @@
 export interface DropdownOption<T extends string> {
   value: T;
   label: string;
+  selectedLabel?: string;
   group?: { label: string };
 }
 
@@ -26,7 +27,8 @@ export function createTemperansDropdown<T extends string>(parent: HTMLElement, c
     cls: "temperans-dropdown-trigger",
     attr: { type: "button", "aria-label": config.ariaLabel, "aria-haspopup": "listbox", "aria-expanded": "false" }
   });
-  const label = trigger.createSpan({ text: selected?.label ?? "Select", cls: "temperans-dropdown-label" });
+  const label = trigger.createSpan({ text: selected?.selectedLabel ?? selected?.label ?? "Select", cls: "temperans-dropdown-label" });
+  trigger.setAttr("aria-description", label.textContent ?? "");
   trigger.createSpan({ text: "⌄", cls: "temperans-dropdown-chevron", attr: { "aria-hidden": "true" } });
   let menu: HTMLElement | null = null;
   let observer: MutationObserver | null = null;
@@ -85,7 +87,6 @@ export function createTemperansDropdown<T extends string>(parent: HTMLElement, c
         optionsParent = nextMenu;
         if (group?.label) {
           optionsParent = nextMenu.createDiv({ attr: { role: "group", "aria-label": group.label } });
-          optionsParent.createDiv({ cls: "temperans-dropdown-group-label", text: group.label, attr: { "aria-hidden": "true" } });
         }
       }
       const item = optionsParent.createEl("button", {
@@ -94,12 +95,14 @@ export function createTemperansDropdown<T extends string>(parent: HTMLElement, c
         attr: {
           type: "button",
           role: "option",
+          ...(option.selectedLabel && { "aria-label": option.selectedLabel }),
           "aria-selected": String(option.value === value)
         }
       });
       item.onclick = () => {
         value = option.value;
-        label.textContent = option.label;
+        label.textContent = option.selectedLabel ?? option.label;
+        trigger.setAttr("aria-description", label.textContent);
         close();
         trigger.focus();
         config.onChange(value);

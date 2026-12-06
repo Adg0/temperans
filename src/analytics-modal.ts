@@ -1,36 +1,26 @@
 import { App, Modal } from "obsidian";
 import type { HabitStore } from "./data";
-import { loadAnalyticsSummaryData, renderAnalyticsPanel } from "./analytics-panel";
-import { renderAnalyticsShareActions } from "./analytics-share";
+import { mountAnalyticsReport } from "./analytics-panel";
 
 export class HabitAnalyticsModal extends Modal {
+  private disposeReport?: () => void;
+
   constructor(
     app: App,
-    private readonly store: HabitStore,
-    private readonly year = new Date().getFullYear()
+    private readonly store: HabitStore
   ) {
     super(app);
   }
 
   onOpen(): void {
     this.modalEl.addClass("temperans-modal", "temperans-analytics-modal");
-    void this.render();
-  }
-
-  private async render(): Promise<void> {
-    const { contentEl } = this;
-    contentEl.empty();
-    const summary = await loadAnalyticsSummaryData(this.store, this.year);
-    const header = contentEl.createDiv({ cls: "temperans-analytics-header" });
-    header.createEl("h2", { text: `Habit analytics — ${this.year}` });
-    if (summary.habits.length) renderAnalyticsShareActions(header, this.app, this.store, summary);
-    contentEl.createEl("p", {
-      text: "Comprehensive performance metrics, volume, consistency, and streaks across all configured tasks."
-    });
-    renderAnalyticsPanel(contentEl, summary);
+    const header = this.contentEl.createDiv({ cls: "temperans-analytics-header" });
+    header.createEl("h2", { text: "Habit analytics" });
+    this.disposeReport = mountAnalyticsReport(this.contentEl, header, this.app, this.store);
   }
 
   onClose(): void {
+    this.disposeReport?.();
     this.contentEl.empty();
   }
 }

@@ -23,10 +23,34 @@ try {
     await page.addStyleTag({ content: hostCSS + '\n' + css });
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     await page.evaluate(() => window.renderFixture('dashboard'));
-    await page.getByRole('button', { name: 'Choose a habit heat map' }).click();
+    const historyReads = await page.evaluate(() => window.fixtureRangeRequests.length);
+    const heatmapFilter = page.getByRole('button', { name: 'Choose a habit or category heat map' });
+    await heatmapFilter.press('ArrowDown');
+    await page.getByRole('option', { name: 'Overall daily consistency' }).press('ArrowDown');
     const study = page.getByRole('group', { name: 'Study', exact: true });
-    await study.getByRole('option', { name: 'Daily habit 2 (daily)' }).press('Escape');
+    const studyCategory = study.getByRole('option', { name: 'Study · daily consistency', exact: true });
+    assert(await studyCategory.evaluate(el => el === document.activeElement));
+    await studyCategory.press('Enter');
+    assert.match(await heatmapFilter.textContent(), /Study · daily consistency/);
+    await page.locator('.temperans-calendar-title').getByText('Study · daily consistency', { exact: true }).waitFor();
+    assert.match(await page.locator('.temperans-detail-name').innerText(), /Daily habit 2/);
+    const heading = await page.locator('.temperans-category-heading').boundingBox();
+    const habitRow = await page.locator('.temperans-detail-row').boundingBox();
+    assert(heading && habitRow && habitRow.x >= heading.x + 8, `Grouped habit needs an indent at ${width}px`);
+    assert(Math.abs(habitRow.x + habitRow.width - heading.x - heading.width) < 1, `Group right edges differ at ${width}px`);
+    await heatmapFilter.press('ArrowDown');
+    assert.equal(await studyCategory.getAttribute('aria-selected'), 'true');
+    await studyCategory.press('ArrowDown');
+    const studyHabit = study.getByRole('option', { name: 'Daily habit 2 (daily)' });
+    assert(await studyHabit.evaluate(el => el === document.activeElement));
+    await studyHabit.click();
+    assert.match(await heatmapFilter.textContent(), /Daily habit 2 \(daily\)/);
+    await page.locator('.temperans-calendar-title').getByText(/Daily habit 2/).waitFor();
+    await heatmapFilter.click();
+    await page.getByRole('option', { name: 'Overall daily consistency' }).click();
+    await page.locator('.temperans-calendar-title').getByText('Daily consistency', { exact: true }).waitFor();
     assert.match(await page.locator('.temperans-category-heading').filter({ hasText: 'Study' }).innerText(), /0 \/ 1 complete/);
+    assert.equal(await page.evaluate(() => window.fixtureRangeRequests.length), historyReads, 'Filter switches must reuse loaded dates');
     const last = page.locator('.temperans-detail-row').last();
     await last.scrollIntoViewIfNeeded();
     const row = await last.boundingBox();
@@ -34,6 +58,55 @@ try {
     const dashboard = await page.locator('.temperans-dashboard').evaluate(el => ({ x: el.scrollWidth - el.clientWidth, y: el.scrollTop }));
     assert(dashboard.x <= 1 && dashboard.y > 0, `Dashboard overflow at ${width}x${height}`);
     if (width === 1024) await page.screenshot({ path: path.join(artifacts, 'dashboard-1024x600.png') });
+
+    await page.evaluate(() => window.renderFixture('analytics'));
+    const weight = page.locator('.temperans-analytics-card').filter({ hasText: 'Body weight' });
+    const previousReport = page.getByRole('button', { name: 'Previous report' });
+    const nextReport = page.getByRole('button', { name: 'Next report' });
+    await weight.waitFor();
+    assert(await nextReport.isDisabled(), 'Analytics must open on the current week');
+    await previousReport.click();
+    await weight.getByText('1 of 3 logged days', { exact: true }).waitFor();
+    await weight.getByText('Daily entries', { exact: true }).click();
+    assert.equal(await weight.getByText('Unlogged', { exact: true }).count(), 4);
+    assert(await weight.getByText('0 kg', { exact: true }).isVisible());
+    const rateDetails = page.locator('.temperans-report-comparison');
+    const rateSummary = rateDetails.locator('summary');
+    assert.match(await rateSummary.innerText(), /\+28\.6%/);
+    await rateSummary.press('Enter');
+    assert(await rateDetails.getByText('1 of 7 · 14.3%').isVisible());
+    assert(await rateDetails.getByText('3 of 7 · 42.9%').isVisible());
+    await rateSummary.press('Space');
+    assert.equal(await rateDetails.getAttribute('open'), null);
+    const category = page.getByRole('combobox', { name: 'Filter report by category' });
+    const reads = await page.evaluate(() => window.fixtureRangeRequests.length);
+    await category.selectOption({label: 'Health'});
+    assert.equal(await page.locator('.temperans-analytics-card').count(), 1);
+    assert.equal(await page.evaluate(() => window.fixtureRangeRequests.length), reads);
+    await nextReport.click();
+    await weight.waitFor();
+    await page.getByRole('button', { name: 'Month', exact: true }).click();
+    const period = page.locator('.temperans-report-period');
+    await weight.waitFor();
+    const month = await period.innerText();
+    assert(await nextReport.isDisabled(), 'Month should open on the current month');
+    await previousReport.click();
+    await weight.waitFor();
+    assert.notEqual(await period.innerText(), month);
+    await nextReport.click();
+    await weight.waitFor();
+    assert.equal(await period.innerText(), month);
+    await page.getByRole('button', { name: 'Share analytics summary' }).click();
+    await page.getByRole('menuitem', { name: 'Save analytics summary as JSON' }).click();
+    const exported = await page.evaluate(() => JSON.parse(Object.values(window.reportExports)[0]));
+    assert.equal(exported.period.kind, 'month');
+    assert.equal(exported.category, 'Health');
+    assert.equal(exported.habits.length, 1);
+    assert.equal(exported.habits[0].habitId, 'weight');
+    await page.getByRole('button', { name: 'Year', exact: true }).click();
+    await weight.waitFor();
+    assert.match(await period.innerText(), /^\d{4}$/);
+    assert(await page.locator('.modal-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Analytics report overflows');
 
     await page.evaluate(() => window.renderFixture('log'));
     if (height >= 600) {
@@ -162,10 +235,34 @@ try {
   await page.evaluate(() => window.failPeerTransfer = false);
   console.log('PASS staged import, peer comparison selection/directions, transfers, empty state and failure recovery');
   // Exercise actual header buttons in responsive and explicitly configured calendar modes.
-  for (const [width, mode] of [[390, 'auto'], [1366, 'month'], [390, 'year'], [1366, 'auto']]) {
+  for (const [width, mode] of [[390, 'auto'], [1366, 'month'], [390, 'year'], [1024, 'auto'], [1366, 'auto']]) {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(mode => window.renderFixture('dashboard', { mode }), mode);
     const monthly = mode === 'month' || mode === 'auto' && width <= 720;
+    if (monthly) {
+      const day = await page.locator('.temperans-month-grid .temperans-day').first().boundingBox();
+      assert(day && Math.abs(day.width - day.height) <= 1, `Monthly cell should be square at ${width}px`);
+    } else {
+      const calendar = page.locator('.temperans-heatmap-layout');
+      await calendar.locator('.temperans-day').first().waitFor();
+      if (width >= 1024) {
+        const day = await calendar.locator('.temperans-day').first().boundingBox();
+        assert(day && day.width >= 1.25 * day.height, `Annual cell should be wider than tall at ${width}px`);
+      }
+      const markers = await calendar.evaluate(el => {
+        const center = node => {
+          const rect = node.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        };
+        return Array.from(el.querySelectorAll('.temperans-weekdays span')).flatMap((label, index) => {
+          if (!label.textContent) return [];
+          const cell = Array.from(el.querySelectorAll('.temperans-day')).find(day => Number(day.style.gridRowStart) === index + 1);
+          return [{ name: label.textContent, offset: center(label) - center(cell) }];
+        });
+      });
+      assert.deepEqual(markers.map(marker => marker.name), ['Tue', 'Thu', 'Sat']);
+      for (const marker of markers) assert(Math.abs(marker.offset) < 1, `${marker.name} alignment at ${width}px`);
+    }
     const period = page.locator('.temperans-year');
     const initial = await period.textContent();
     await page.getByRole('button', { name: monthly ? 'Previous month' : 'Previous year', exact: true }).click();

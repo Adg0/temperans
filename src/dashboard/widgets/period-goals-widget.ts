@@ -1,4 +1,5 @@
 import { evaluatePeriodGoal } from "../../evaluation";
+import { selectedCategory } from "../filter";
 import { cadenceLabel, formatValue, targetLabel } from "../format";
 import { DashboardWidget, WidgetContext } from "../types";
 
@@ -12,8 +13,9 @@ export class PeriodGoalsWidget implements DashboardWidget {
     const cadences = Array.isArray(config?.cadences)
       ? new Set(config.cadences.map((c) => String(c).toLowerCase().trim()))
       : null;
-    const periodic = ctx.settings.habits.filter(
-      (h) => h.enabled && h.cadence !== "daily" && (!cadences || cadences.has(h.cadence))
+    const category = selectedCategory(ctx.settings.habits, ctx.habitFilter);
+    const periodic = (category?.habits ?? ctx.settings.habits).filter(
+      (h) => h.enabled && h.type !== "tracker" && h.cadence !== "daily" && (!cadences || cadences.has(h.cadence))
     );
     if (!periodic.length) {
       container.addClass("temperans-hidden");

@@ -1,7 +1,9 @@
 import { HabitLogModal } from "../../modals";
+import { emptyDailyLog } from "../../log-schema";
 import { HabitDefinition, HabitId } from "../../types";
 import { normalizeHabitList } from "../codeblock-parser";
 import { normalizeHabitCategory } from "../../habit-category";
+import { selectedCategory } from "../filter";
 import { refreshInBackground } from "../background-refresh";
 import { DashboardWidget, WidgetContext } from "../types";
 
@@ -14,7 +16,8 @@ const loggerEmbedStates = new WeakMap<HTMLElement, LoggerEmbedState>();
 
 export function resolveLoggerHabits(ctx: Pick<WidgetContext, "settings" | "habitFilter" | "habitFilters">, config?: Record<string, unknown>): HabitDefinition[] {
   const category = normalizeHabitCategory(config?.category)?.toLowerCase();
-  const enabled = ctx.settings.habits.filter((h) => h.enabled
+  const dashboardCategory = selectedCategory(ctx.settings.habits, ctx.habitFilter);
+  const enabled = (dashboardCategory?.habits ?? ctx.settings.habits).filter((h) => h.enabled
     && (!category || normalizeHabitCategory(h.category)?.toLowerCase() === category));
   const byId = new Map(enabled.map((h) => [h.id, h]));
 
@@ -24,7 +27,7 @@ export function resolveLoggerHabits(ctx: Pick<WidgetContext, "settings" | "habit
     ? widgetIds
     : ctx.habitFilters && ctx.habitFilters.length > 0
     ? ctx.habitFilters
-    : ctx.habitFilter !== "overall"
+    : ctx.habitFilter !== "overall" && !dashboardCategory
     ? [ctx.habitFilter]
     : undefined;
 
@@ -115,6 +118,7 @@ export class LoggerWidget implements DashboardWidget {
       }
     );
 
-    await embeddedLogger.mountInline(container);
+    const loadedLog = ctx.logs.get(date) ?? (ctx.evaluations.has(date) ? emptyDailyLog(date) : undefined);
+    await embeddedLogger.mountInline(container, loadedLog);
   }
 }

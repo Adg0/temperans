@@ -1,8 +1,6 @@
-import { emptyDailyLog } from "./log-schema";
 import { addDays } from "./date";
-import { isBooleanUnit } from "./habit-options";
-import { earliestEffectiveDate, evaluatePeriodGoal, periodBounds, targetForDate, valueForHabit } from "./evaluation";
-import { DailyLog, HabitDefinition, TargetVersion } from "./types";
+import { earliestEffectiveDate, evaluatePeriodGoal, evaluationStatus, periodBounds, targetForDate, valueForHabit } from "./evaluation";
+import { DailyLog, HabitDefinition } from "./types";
 
 export interface HabitAnalytics {
   habit: HabitDefinition;
@@ -29,19 +27,6 @@ export interface HabitAnalytics {
   bestPeriodValue?: number;
 }
 
-function isComplete(value: number, target?: TargetVersion, habit?: HabitDefinition): boolean {
-  if (habit?.type === "tracker") return value > 0;
-  if (habit?.type === "avoidance") {
-    const maxLimit = habit && isBooleanUnit(habit.unit) ? 0 : target?.max ?? 0;
-    return value <= maxLimit;
-  }
-  if (habit && isBooleanUnit(habit.unit)) return !!target && value > 0;
-  if (!target || (target.min === undefined && target.max === undefined)) return false;
-  const withinMin = target.min === undefined || value >= target.min;
-  const withinMax = target.max === undefined || value <= target.max;
-  return withinMin && withinMax;
-}
-
 export function calculateHabitAnalytics(
   habit: HabitDefinition,
   dates: string[],
@@ -63,10 +48,10 @@ export function calculateHabitAnalytics(
   const dayComplete = new Map<string, boolean>();
 
   for (const date of eligibleDates) {
-    const log = logs.get(date) ?? emptyDailyLog(date);
-    const value = valueForHabit(log, habit);
+    const log = logs.get(date);
+    const value = log ? valueForHabit(log, habit) : 0;
     const target = targetForDate(habit, date);
-    const complete = isComplete(value, target, habit);
+    const complete = habit.type === "tracker" ? value > 0 : evaluationStatus(value, target, habit) === "complete";
 
     dayComplete.set(date, complete);
 
@@ -116,7 +101,9 @@ export function calculateHabitAnalytics(
 
   // Calculate current streak for this habit
   const todayComplete = dayComplete.get(today) === true;
-  let cursor = todayComplete ? today : addDays(today, -1);
+  const through = eligibleDates.at(-1) ?? today;
+  // A slip already recorded today breaks a clean streak immediately.
+  let cursor = habit.type === "avoidance" ? through : todayComplete ? today : addDays(today, -1);
   let currentStreak = 0;
   while (cursor >= (eligibleDates[0] ?? today)) {
     if (dayComplete.get(cursor)) {
@@ -159,15 +146,26 @@ export function calculateHabitAnalytics(
     let activePeriodInProgress = false;
     let activePeriodCompleted = false;
     let bestPeriodValue = 0;
+    let currentPeriodStreak = 0;
+    let bestPeriodStreak = 0;
     const periodCount = periods.size;
 
-    for (const latestDate of periods.values()) {
+    for (const latestDate of [...periods.values()].sort()) {
       const evaluation = evaluatePeriodGoal(habit, latestDate, logs);
       if (evaluation.value > bestPeriodValue) bestPeriodValue = evaluation.value;
       const isPeriodComplete = evaluation.status === "complete";
       if (isPeriodComplete) completedPeriods += 1;
 
-      const isElapsed = evaluation.endDate < today;
+      const isElapsed = evaluation.endDate < today && (habit.type !== "avoidance" || evaluation.endDate <= through);
+      if (isPeriodComplete) {
+        // The total can still exceed the ceiling during an open avoidance period.
+        if (habit.type !== "avoidance" || isElapsed) {
+          currentPeriodStreak++;
+          bestPeriodStreak = Math.max(bestPeriodStreak, currentPeriodStreak);
+        }
+      } else if (isElapsed || habit.type === "avoidance") {
+        currentPeriodStreak = 0;
+      }
       if (isElapsed) {
         elapsedPeriods += 1;
         if (isPeriodComplete) completedElapsedPeriods += 1;
@@ -186,38 +184,13 @@ export function calculateHabitAnalytics(
     result.periodAverage = periodCount > 0 ? Math.round((totalVolume / periodCount) * 100) / 100 : 0;
     result.bestPeriodValue = Math.round(bestPeriodValue * 100) / 100;
 
-    // Periodic habits streak on their own cadence, not on individual days.
-    const periodCompletion = [...periods.entries()]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([, latestDate]) => {
-        const evaluation = evaluatePeriodGoal(habit, latestDate, logs);
-        return {
-          endDate: evaluation.endDate,
-          complete: evaluation.status === "complete"
-        };
-      });
-    let bestPeriodStreak = 0;
-    let consecutivePeriods = 0;
-    for (const period of periodCompletion) {
-      consecutivePeriods = period.complete ? consecutivePeriods + 1 : 0;
-      if (consecutivePeriods > bestPeriodStreak) bestPeriodStreak = consecutivePeriods;
-    }
-
-    let currentPeriodIndex = periodCompletion.length - 1;
-    const latestPeriod = periodCompletion[currentPeriodIndex];
-    if (latestPeriod && latestPeriod.endDate >= today && !latestPeriod.complete) currentPeriodIndex -= 1;
-    let currentPeriodStreak = 0;
-    while (currentPeriodIndex >= 0 && periodCompletion[currentPeriodIndex].complete) {
-      currentPeriodStreak += 1;
-      currentPeriodIndex -= 1;
-    }
     result.currentStreak = currentPeriodStreak;
     result.bestStreak = bestPeriodStreak;
 
     if (elapsedPeriods > 0) {
       result.consistencyRate = Math.round((completedElapsedPeriods / elapsedPeriods) * 100) / 100;
     } else {
-      result.consistencyRate = completedPeriods > 0 ? 1 : 0;
+      result.consistencyRate = habit.type !== "avoidance" && completedPeriods > 0 ? 1 : 0;
     }
   }
 

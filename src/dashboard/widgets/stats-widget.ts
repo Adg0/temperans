@@ -1,6 +1,7 @@
 import { yearOf } from "../../date";
 import { calculateHabitAnalytics } from "../../analytics";
 import { bestDailyStreak, calculateDailyStreak } from "../../evaluation";
+import { categoryDayScore, selectedCategory } from "../filter";
 import { cadenceLabel, formatStatValue } from "../format";
 import { DashboardWidget, WidgetContext } from "../types";
 import { isBooleanUnit } from "../../habit-options";
@@ -41,17 +42,19 @@ export class StatsWidget implements DashboardWidget {
 
   private async getCardsData(ctx: WidgetContext, config?: Record<string, unknown>): Promise<Array<{ value: string; label: string }>> {
     const selectedHabit = ctx.habitFilter === "overall" ? undefined : ctx.settings.habits.find((h) => h.id === ctx.habitFilter);
+    const booleanHabit = selectedHabit && isBooleanUnit(selectedHabit.unit);
     const availableCards: Record<string, { value: string; label: string }> = {};
 
     if (selectedHabit) {
       const analytics = ctx.analytics.get(selectedHabit.id) ?? calculateHabitAnalytics(selectedHabit, ctx.dates, ctx.logs, ctx.today);
+      const cadenceUnit = selectedHabit.cadence === "daily" ? "day" : selectedHabit.cadence === "weekly" ? "week"
+        : selectedHabit.cadence === "monthly" ? "month" : selectedHabit.cadence === "quarterly" ? "quarter" : "year";
+      const isAvoidance = selectedHabit.type === "avoidance";
       if (selectedHabit.cadence !== "daily") {
-        const cadenceUnit = selectedHabit.cadence === "weekly" ? "week"
-          : selectedHabit.cadence === "monthly" ? "month"
-          : selectedHabit.cadence === "quarterly" ? "quarter"
-          : "year";
-        availableCards["consistency"] = { label: `${cadenceLabel(selectedHabit.cadence)} consistency`, value: `${Math.round(analytics.consistencyRate * 100)}%` };
-        availableCards["completed-days"] = { label: "Completed periods", value: `${analytics.completedPeriods ?? 0} / ${analytics.totalPeriods ?? 0}` };
+        const completed = isAvoidance ? analytics.completedElapsedPeriods : analytics.completedPeriods;
+        const periods = isAvoidance ? analytics.elapsedPeriods : analytics.totalPeriods;
+        availableCards["consistency"] = { label: `${cadenceLabel(selectedHabit.cadence)} consistency`, value: isAvoidance && !periods ? "—" : `${Math.round(analytics.consistencyRate * 100)}%` };
+        availableCards["completed-days"] = { label: "Completed periods", value: `${completed ?? 0} / ${periods ?? 0}` };
         availableCards["total-volume"] = { label: "Total volume", value: formatStatValue(analytics.totalVolume, selectedHabit.unit, selectedHabit) };
         availableCards["active-average"] = {
           label: `Avg / ${cadenceUnit}`,
@@ -60,7 +63,6 @@ export class StatsWidget implements DashboardWidget {
         availableCards["best-streak"] = { label: "Best period peak", value: formatStatValue(analytics.bestPeriodValue ?? 0, selectedHabit.unit, selectedHabit) };
         availableCards["peak-day"] = { label: "Single-day peak", value: formatStatValue(analytics.peakValue, selectedHabit.unit, selectedHabit) };
       } else {
-        const isAvoidance = selectedHabit.type === "avoidance";
         const isTracker = selectedHabit.type === "tracker";
 
         availableCards["consistency"] = {
@@ -91,17 +93,25 @@ export class StatsWidget implements DashboardWidget {
           value: `${analytics.bestStreak} day${analytics.bestStreak === 1 ? "" : "s"}`
         };
       }
+      if (booleanHabit || (isAvoidance && selectedHabit.cadence !== "daily")) {
+        availableCards["current-streak"] = { label: isAvoidance ? "Clean streak" : "Current streak", value: `${analytics.currentStreak} ${cadenceUnit}${analytics.currentStreak === 1 ? "" : "s"}` };
+        availableCards["best-streak"] = { label: isAvoidance ? "Best clean streak" : "Best streak", value: `${analytics.bestStreak} ${cadenceUnit}${analytics.bestStreak === 1 ? "" : "s"}` };
+      }
     } else {
-      const values = [...ctx.evaluations.values()].filter((evaluation) => evaluation.score !== null);
+      const category = selectedCategory(ctx.settings.habits, ctx.habitFilter);
+      const evaluations = category
+        ? new Map(Array.from(ctx.evaluations, ([date, day]) => [date, categoryDayScore(day, category)]))
+        : ctx.evaluations;
+      const values = [...evaluations.values()].filter((evaluation) => evaluation.score !== null);
       const complete = values.filter((evaluation) => evaluation.score === 1).length;
       const partial = values.filter((evaluation) => evaluation.score !== null && evaluation.score > 0 && evaluation.score < 1).length;
       const missed = values.filter((evaluation) => evaluation.score === 0).length;
       const average = values.length ? values.reduce((sum, evaluation) => sum + (evaluation.score ?? 0), 0) / values.length : 0;
 
-      const streakResult = calculateDailyStreak(ctx.today, (date) => ctx.evaluations.get(date));
-      const bestStreak = bestDailyStreak(ctx.dates.filter((date) => date <= ctx.today), (date) => ctx.evaluations.get(date));
+      const streakResult = calculateDailyStreak(ctx.today, (date) => evaluations.get(date));
+      const bestStreak = bestDailyStreak(ctx.dates.filter((date) => date <= ctx.today), (date) => evaluations.get(date));
 
-      availableCards["consistency"] = { label: "Daily consistency", value: `${Math.round(average * 100)}%` };
+      availableCards["consistency"] = { label: "Daily consistency", value: category && !values.length ? "—" : `${Math.round(average * 100)}%` };
       availableCards["completed-days"] = { label: "Complete days", value: String(complete) };
       availableCards["partial-days"] = { label: "Partial days", value: String(partial) };
       availableCards["missed-days"] = { label: "Missed days", value: String(missed) };
@@ -110,16 +120,10 @@ export class StatsWidget implements DashboardWidget {
       availableCards["total-volume"] = { label: "Days evaluated", value: String(values.length) };
     }
 
-    const booleanHabit = selectedHabit && isBooleanUnit(selectedHabit.unit);
     if (booleanHabit) {
       delete availableCards["total-volume"];
       delete availableCards["active-average"];
       delete availableCards["peak-day"];
-      const period = selectedHabit.cadence === "daily" ? "day" : selectedHabit.cadence === "weekly" ? "week"
-        : selectedHabit.cadence === "monthly" ? "month" : selectedHabit.cadence === "quarterly" ? "quarter" : "year";
-      const analytics = ctx.analytics.get(selectedHabit.id) ?? calculateHabitAnalytics(selectedHabit, ctx.dates, ctx.logs, ctx.today);
-      availableCards["current-streak"] = { label: "Current streak", value: `${analytics.currentStreak} ${period}${analytics.currentStreak === 1 ? "" : "s"}` };
-      availableCards["best-streak"] = { label: "Best streak", value: `${analytics.bestStreak} ${period}${analytics.bestStreak === 1 ? "" : "s"}` };
     }
 
     const requested = Array.isArray(config?.cards) ? config.cards : null;
@@ -143,13 +147,13 @@ export class StatsWidget implements DashboardWidget {
       return [availableCards["consistency"], availableCards["completed-days"], availableCards["current-streak"], availableCards["best-streak"]];
     }
     if (selectedHabit && selectedHabit.cadence !== "daily") {
+      const lastCards = selectedHabit.type === "avoidance" ? ["current-streak", "best-streak"] : ["best-streak", "peak-day"];
       return [
         availableCards["consistency"],
         availableCards["completed-days"],
         availableCards["total-volume"],
         availableCards["active-average"],
-        availableCards["best-streak"],
-        availableCards["peak-day"]
+        ...lastCards.map(key => availableCards[key])
       ].filter(Boolean);
     }
 

@@ -1,4 +1,3 @@
-import { emptyDailyLog } from "./log-schema";
 import { addDays } from "./date";
 import { isBooleanUnit } from "./habit-options";
 import { DailyLog, DayEvaluation, HabitCadence, HabitDefinition, HabitEvaluation, HabitSettings, ImportedTypingResult, PeriodEvaluation, TargetVersion } from "./types";
@@ -20,6 +19,7 @@ export function targetForDate(habit: HabitDefinition, date: string): TargetVersi
 
 export function valueForHabit(log: DailyLog, habit: HabitDefinition): number {
   if (isBooleanUnit(habit.unit)) return (log.metrics[habit.id] ?? 0) > 0 ? 1 : 0;
+  if (habit.type === "tracker") return log.metrics[habit.id] ?? 0;
   if (habit.id === "typing") {
     if (hasTypingData(log)) return typingDurationSeconds(log) / 60;
     return log.metrics[habit.id] ?? 0;
@@ -164,7 +164,7 @@ export function calculateGoalProgress(value: number, target: TargetVersion | und
   return { progress: 0, isOverCeiling: false, excess: 0 };
 }
 
-function evaluationStatus(value: number, target: TargetVersion | undefined, habit?: HabitDefinition): HabitEvaluation["status"] {
+export function evaluationStatus(value: number, target: TargetVersion | undefined, habit?: HabitDefinition): HabitEvaluation["status"] {
   if (habit?.type === "tracker") return "not-applicable";
   if (!target) return "not-applicable";
   if (habit?.type === "avoidance") {
@@ -181,8 +181,12 @@ function evaluationStatus(value: number, target: TargetVersion | undefined, habi
 export function evaluatePeriodGoal(habit: HabitDefinition, date: string, logs: Map<string, DailyLog>): PeriodEvaluation {
   const { startDate, endDate } = periodBounds(date, habit.cadence);
   const target = targetForDate(habit, date);
-  const value = datesFromPeriodStart(date, habit.cadence)
-    .reduce((sum, logDate) => sum + valueForHabit(logs.get(logDate) ?? emptyDailyLog(logDate), habit), 0);
+  const effectiveStart = habit.type === "avoidance" ? earliestEffectiveDate(habit) : undefined;
+  let value = 0;
+  for (let day = effectiveStart && effectiveStart > startDate ? effectiveStart : startDate; day <= date; day = addDays(day, 1)) {
+    const log = logs.get(day);
+    if (log) value += valueForHabit(log, habit);
+  }
   const status = habit.enabled ? evaluationStatus(value, target, habit) : "not-applicable";
   const { progress } = calculateGoalProgress(value, target, habit);
   return { habit, target, value, status, startDate, endDate, progress };
@@ -209,7 +213,7 @@ export function mergeImportedResults(existing: ImportedTypingResult[], additions
 
 export function calculateDailyStreak(
   today: string,
-  getEvaluation: (date: string) => DayEvaluation | undefined
+  getEvaluation: (date: string) => Pick<DayEvaluation, "score"> | undefined
 ): { streak: number; coversToday: boolean } {
   const todayEvaluation = getEvaluation(today);
   const coversToday = todayEvaluation?.score === 1;
@@ -226,7 +230,7 @@ export function calculateDailyStreak(
 
 export function bestDailyStreak(
   dates: string[],
-  getEvaluation: (date: string) => DayEvaluation | undefined
+  getEvaluation: (date: string) => Pick<DayEvaluation, "score"> | undefined
 ): number {
   let best = 0;
   let current = 0;

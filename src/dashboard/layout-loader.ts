@@ -72,7 +72,7 @@ Displays the top dashboard banner, active period navigation, and action buttons.
 - \`subtitle\`: *(string)* Custom subtitle or motivational description (default: \`"${DEFAULT_STATE.dashboardSubtitle}"\`).
 - \`showActions\`: *(boolean, default: true)* Shows the **Log today** CTA button and **Actions** hub button.
 - \`showPeriodNav\`: *(boolean, default: true)* Shows the year/month switcher buttons (\`‹ 2026 ›\`).
-- \`showFilter\`: *(boolean, default: true)* Shows the habit filter dropdown for switching between all habits and specific habits.
+- \`showFilter\`: *(boolean, default: true)* Shows the dashboard picker for overall daily consistency, a category’s daily consistency, or an individual habit.
 
 \`\`\`yaml
   - widget: header

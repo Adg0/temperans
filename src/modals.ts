@@ -7,6 +7,7 @@ import { formatDate, todayInZone } from "./date";
 import { formatTypingDuration, isTimeUnit, parseHabitAmount, parseTimeValue, parseSleepDuration, parseTypingDuration, sleepInputValue, typingInputValue } from "./durations";
 import { createTemperansDropdown } from "./dropdown";
 import { normalizeHabitCategory } from "./habit-category";
+import { parseReferenceFields, referenceFields, renderReferenceFields } from "./tracker-reference";
 import { calculateGoalProgress, targetForDate, typingDurationSeconds, valueForHabit } from "./evaluation";
 import { cadenceLabel, formatValue, targetLabel } from "./dashboard/format";
 import { DailyLog, HabitCadence, HabitDefinition, HabitId, HabitSession, HabitType, ImportedTypingResult, QuickEntryConfig } from "./types";
@@ -29,6 +30,12 @@ function getHabitIcon(habit: HabitDefinition): string {
   if (name.includes("code") || name.includes("program") || name.includes("work") || name.includes("study")) return "code";
   if (habit.type === "session") return "layers";
   return "check-circle";
+}
+
+interface MeasurementDraft {
+  note: string;
+  dirty: boolean;
+  readingEdited?: boolean;
 }
 
 export class HabitLogModal extends Modal {
@@ -63,6 +70,15 @@ export class HabitLogModal extends Modal {
     this.setSaveStatus("Saving…");
     if (this.saveTimer) this.contentEl.ownerDocument.defaultView?.clearTimeout(this.saveTimer);
     this.saveTimer = this.contentEl.ownerDocument.defaultView?.setTimeout(() => { void this.flushSaves().catch(error => this.reportSaveError(error)); }, delay);
+  }
+  private queueMetric(id: HabitId, draft: MeasurementDraft, value: number | boolean | null, editReading = true): void {
+    // A note edit can replace a pending reading save before the debounce expires.
+    draft.readingEdited ||= editReading;
+    const save = async () => {
+      await this.store.recordMetric(this.date, id, draft.readingEdited ? value : undefined, draft.note);
+      if (this.pendingSaves.get(id) === save) draft.readingEdited = false;
+    };
+    this.queueSave(id, save);
   }
   private flushSaves(): Promise<void> {
     if (this.saveTimer) this.contentEl.ownerDocument.defaultView?.clearTimeout(this.saveTimer);
@@ -104,10 +120,10 @@ export class HabitLogModal extends Modal {
     this.isCollapsed = initialCollapsed;
   }
 
-  async mountInline(containerEl: HTMLElement): Promise<void> {
+  async mountInline(containerEl: HTMLElement, loadedLog?: DailyLog): Promise<void> {
     this.contentEl = containerEl;
     containerEl.addClass("temperans-embedded-log-modal");
-    await this.initDrafts();
+    await this.initDrafts(loadedLog);
     await this.render();
   }
 
@@ -119,8 +135,8 @@ export class HabitLogModal extends Modal {
     await this.render();
   }
 
-  private async initDrafts(): Promise<void> {
-    this.logData = await this.store.getLog(this.date);
+  private async initDrafts(loadedLog?: DailyLog): Promise<void> {
+    this.logData = loadedLog ?? await this.store.getLog(this.date);
     for (const habit of this.habits) {
       // Metric drafts
       if (!this.metricDrafts.has(habit.id)) {
@@ -133,9 +149,9 @@ export class HabitLogModal extends Modal {
       }
       // Duration drafts
       if (!this.durationDrafts.has(habit.id)) {
-        const minutes = this.logData.metrics[habit.id] ?? 0;
+        const minutes = this.logData.metrics[habit.id];
         this.durationDrafts.set(habit.id, {
-          duration: minutes > 0 ? sleepInputValue(minutes) : "",
+          duration: minutes !== undefined ? sleepInputValue(minutes) : "",
           note: this.logData.metricNotes[habit.id] ?? "",
           dirty: false
         });
@@ -178,14 +194,13 @@ export class HabitLogModal extends Modal {
     if (isBooleanUnit(habit.unit)) {
       const draft = this.metricDrafts.get(habit.id);
       if (draft?.dirty) {
-        await this.store.recordMetric(this.date, habit.id, Number(draft.amount) > 0, draft.note);
         draft.dirty = false;
       }
       return;
     }
 
     const isDuration = habit.displayFormat === "duration" || habit.id === "sleep";
-    const isSession = habit.type === "session" || habit.id === "reading";
+    const isSession = habit.type === "session" || (habit.id === "reading" && habit.type !== "tracker");
 
     if (isSession) {
       const draft = this.sessionDrafts.get(habit.id);
@@ -225,7 +240,7 @@ export class HabitLogModal extends Modal {
       return;
     }
 
-    if (habit.id === "typing") {
+    if (habit.id === "typing" && habit.type !== "tracker") {
       const draft = this.typingDrafts.get(habit.id);
       if (draft && draft.dirty) {
         const durSec = draft.duration.trim() ? parseTypingDuration(draft.duration) : 0;
@@ -240,9 +255,8 @@ export class HabitLogModal extends Modal {
     if (isDuration) {
       const draft = this.durationDrafts.get(habit.id);
       if (draft && draft.dirty) {
-        const minutes = draft.duration.trim() ? parseSleepDuration(draft.duration) : 0;
-        if (minutes === null) throw new Error("Enter a valid duration before saving.");
-        await this.store.recordMetric(this.date, habit.id, minutes, draft.note);
+        const minutes = parseSleepDuration(draft.duration);
+        if (minutes === null && draft.duration.trim()) throw new Error("Enter a valid duration before saving.");
         draft.dirty = false;
       }
       return;
@@ -252,9 +266,8 @@ export class HabitLogModal extends Modal {
     const draft = this.metricDrafts.get(habit.id);
     if (draft && draft.dirty) {
       const amountStr = draft.amount.trim();
-      const value = amountStr ? parseHabitAmount(amountStr, habit) : 0;
-      if (value === null) throw new Error("Enter a valid amount before saving.");
-      await this.store.recordMetric(this.date, habit.id, value, draft.note);
+      const value = parseHabitAmount(amountStr, habit);
+      if (value === null && amountStr) throw new Error("Enter a valid amount before saving.");
       draft.dirty = false;
     }
   }
@@ -308,7 +321,8 @@ export class HabitLogModal extends Modal {
     finally { controls.forEach((control, index) => { control.disabled = disabled[index]; }); this.closing = false; }
   }
 
-  private renderHeroHeader(container: HTMLElement, habit: HabitDefinition, currentValue: number): void {
+  private renderHeroHeader(container: HTMLElement, habit: HabitDefinition, reading: number | null): void {
+    const currentValue = reading ?? 0;
     const heroHeader = container.createDiv({ cls: "temperans-hero-card-header" });
 
     const titleGroup = heroHeader.createDiv({ cls: "temperans-hero-card-title-group" });
@@ -338,7 +352,7 @@ export class HabitLogModal extends Modal {
         statusBadge.setText(`⚠ Slipped (+${currentValue - maxLimit})`);
       }
     } else if (habit.type === "tracker") {
-      if (currentValue > 0) {
+      if (reading !== null) {
         statusBadge.addClass("is-success");
         statusBadge.setText("✓ Logged");
       } else {
@@ -397,7 +411,8 @@ export class HabitLogModal extends Modal {
       textGroup.createSpan({ cls: "temperans-logger-habit-name", text: habit.name });
 
       const progress = textGroup.createDiv({ cls: "temperans-collapsed-logger-progress" });
-      const actual = habit.id === "typing" && !isBooleanUnit(habit.unit)
+      const actual = habit.type === "tracker" && this.logData.metrics[habit.id] === undefined ? "—"
+        : habit.id === "typing" && !isBooleanUnit(habit.unit)
         ? formatTypingDuration(Math.round(typingDurationSeconds(this.logData)))
         : formatValue(val, habit.unit, habit);
       progress.createSpan({ cls: "temperans-detail-value", text: isBooleanUnit(habit.unit) ? actual : `${actual} / ${targetLabel(target, habit)}` });
@@ -413,7 +428,7 @@ export class HabitLogModal extends Modal {
           badge.setText(`⚠ Slipped (+${val - maxLimit})`);
         }
       } else if (habit.type === "tracker") {
-        if (val > 0) {
+        if (this.logData.metrics[habit.id] !== undefined) {
           badge.addClass("is-success");
           badge.setText("✓ Logged");
         } else {
@@ -509,13 +524,13 @@ export class HabitLogModal extends Modal {
     const bodyContainer = contentEl.createDiv({ cls: "temperans-habit-log-body" });
 
     const isDuration = currentHabit.displayFormat === "duration" || currentHabit.id === "sleep";
-    const isSession = currentHabit.type === "session" || currentHabit.id === "reading";
+    const isSession = currentHabit.type === "session" || (currentHabit.id === "reading" && currentHabit.type !== "tracker");
 
     if (isBooleanUnit(currentHabit.unit)) {
       this.renderBoolean(bodyContainer, currentHabit);
     } else if (isSession) {
       await this.renderSession(bodyContainer, currentHabit);
-    } else if (currentHabit.id === "typing") {
+    } else if (currentHabit.id === "typing" && currentHabit.type !== "tracker") {
       await this.renderTyping(bodyContainer, currentHabit);
     } else if (isDuration) {
       await this.renderDuration(bodyContainer, currentHabit);
@@ -576,7 +591,7 @@ export class HabitLogModal extends Modal {
     const draft = this.metricDrafts.get(habit.id)!;
     const heroCard = container.createDiv({ cls: "temperans-hero-card" });
     const header = heroCard.createDiv();
-    this.renderHeroHeader(header, habit, Number(draft.amount) > 0 ? 1 : 0);
+    this.renderHeroHeader(header, habit, draft.amount === "" ? null : Number(draft.amount));
     const label = habit.type === "avoidance" ? "Occurred" : habit.type === "tracker" ? "Yes" : "Done";
 
     new Setting(heroCard).setName(label).addToggle(toggle => toggle
@@ -584,7 +599,7 @@ export class HabitLogModal extends Modal {
       .onChange(completed => {
         draft.amount = completed ? "1" : "0";
         draft.dirty = true;
-        this.queueSave(habit.id, () => this.store.recordMetric(this.date, habit.id, completed, draft.note));
+        this.queueMetric(habit.id, draft, completed);
         header.empty();
         this.renderHeroHeader(header, habit, completed ? 1 : 0);
       }));
@@ -594,14 +609,14 @@ export class HabitLogModal extends Modal {
       .addText(input => input.setValue(draft.note).onChange(note => {
         draft.note = note;
         draft.dirty = true;
-        this.queueSave(habit.id, () => this.store.recordMetric(this.date, habit.id, Number(draft.amount) > 0, draft.note));
+        this.queueMetric(habit.id, draft, draft.amount === "" ? null : Number(draft.amount) > 0, false);
       }));
     this.renderEndpointSyncRow(heroCard, habit);
   }
 
   private async renderMetric(container: HTMLElement, habit: HabitDefinition): Promise<void> {
     const draft = this.metricDrafts.get(habit.id) ?? { amount: "", note: "", dirty: false };
-    const currentValue = draft.amount.trim() ? parseHabitAmount(draft.amount, habit) ?? 0 : (this.logData.metrics[habit.id] ?? 0);
+    const currentValue = parseHabitAmount(draft.amount, habit);
 
     const heroCard = container.createDiv({ cls: "temperans-hero-card" });
     this.renderHeroHeader(heroCard, habit, currentValue);
@@ -612,7 +627,7 @@ export class HabitLogModal extends Modal {
     const desc = isAvoidance
       ? "Leave blank or 0 for a clean day. Enter slip count only if you slipped."
       : isTracker
-      ? `Log value for this date in ${habit.unit}. Zero-goal habit (does not affect streaks).`
+      ? `Record a measurement in ${habit.unit}.`
       : `Enter total in ${habit.unit}. Automatically saved on change or finish.`;
 
     const placeholder = isAvoidance
@@ -625,11 +640,12 @@ export class HabitLogModal extends Modal {
       .addText((input) => {
 
         input.setPlaceholder(habit.logging?.amount?.placeholder ?? placeholder).setValue(draft.amount).onChange((value) => {
+          if (input.inputEl.validity?.badInput) return;
           draft.amount = value;
           draft.dirty = true;
           const num = parseHabitAmount(value, habit);
-          if (num !== null) {
-            this.queueSave(habit.id, () => this.store.recordMetric(this.date, habit.id, num, draft.note));
+          if (num !== null || !value.trim()) {
+            this.queueMetric(habit.id, draft, num);
           }
         });
         input.inputEl.type = isTimeUnit(habit.unit) ? "text" : "number";
@@ -645,7 +661,7 @@ export class HabitLogModal extends Modal {
       cleanBtn.onclick = () => {
         draft.amount = "0";
         draft.dirty = true;
-        this.queueSave(habit.id, () => this.store.recordMetric(this.date, habit.id, 0, draft.note));
+        this.queueMetric(habit.id, draft, 0);
         void this.render();
       };
       const slipBtn = quickRow.createEl("button", { cls: "temperans-quick-pill is-slip", text: "+1 Slip", attr: { type: "button" } });
@@ -654,7 +670,7 @@ export class HabitLogModal extends Modal {
         const next = cur + 1;
         draft.amount = String(next);
         draft.dirty = true;
-        this.queueSave(habit.id, () => this.store.recordMetric(this.date, habit.id, next, draft.note));
+        this.queueMetric(habit.id, draft, next);
         void this.render();
       };
     } else {
@@ -670,7 +686,7 @@ export class HabitLogModal extends Modal {
       }, () => parseHabitAmount(draft.amount, habit) ?? 0, (value) => {
         draft.amount = value === null ? "" : String(value);
         draft.dirty = true;
-        this.queueSave(habit.id, () => this.store.recordMetric(this.date, habit.id, value ?? 0, draft.note));
+        this.queueMetric(habit.id, draft, value);
         void this.render();
       });
     }
@@ -683,8 +699,8 @@ export class HabitLogModal extends Modal {
         input.setPlaceholder(habit.logging?.remark?.placeholder ?? (isAvoidance ? "e.g. Trigger / remark" : "e.g. Focused session")).setValue(draft.note).onChange((value) => {
           draft.note = value;
           draft.dirty = true;
-          const num = draft.amount.trim() ? parseHabitAmount(draft.amount, habit) : (this.logData.metrics[habit.id] ?? 0);
-          if (num !== null) this.queueSave(habit.id, () => this.store.recordMetric(this.date, habit.id, num, draft.note));
+          const num = parseHabitAmount(draft.amount, habit);
+          if (num !== null || !draft.amount.trim()) this.queueMetric(habit.id, draft, num, false);
         });
       });
 
@@ -693,7 +709,7 @@ export class HabitLogModal extends Modal {
 
   private async renderDuration(container: HTMLElement, habit: HabitDefinition): Promise<void> {
     const draft = this.durationDrafts.get(habit.id) ?? { duration: "", note: "", dirty: false };
-    const currentMinutes = parseSleepDuration(draft.duration) ?? (this.logData.metrics[habit.id] ?? 0);
+    const currentMinutes = parseSleepDuration(draft.duration);
 
     const heroCard = container.createDiv({ cls: "temperans-hero-card" });
     this.renderHeroHeader(heroCard, habit, currentMinutes);
@@ -707,8 +723,8 @@ export class HabitLogModal extends Modal {
           draft.duration = value;
           draft.dirty = true;
           const mins = parseSleepDuration(value);
-          if (mins !== null) {
-            this.queueSave(habit.id, () => this.store.recordMetric(this.date, habit.id, mins, draft.note));
+          if (mins !== null || !value.trim()) {
+            this.queueMetric(habit.id, draft, mins);
           }
         });
         input.inputEl.inputMode = "text";
@@ -718,7 +734,7 @@ export class HabitLogModal extends Modal {
       () => parseSleepDuration(draft.duration) ?? 0, (value) => {
         draft.duration = value === null ? "" : sleepInputValue(value);
         draft.dirty = true;
-        this.queueSave(habit.id, () => this.store.recordMetric(this.date, habit.id, value ?? 0, draft.note));
+        this.queueMetric(habit.id, draft, value);
         void this.render();
       }, parseSleepDuration);
 
@@ -730,8 +746,8 @@ export class HabitLogModal extends Modal {
         input.setPlaceholder(habit.logging?.remark?.placeholder ?? "e.g. Well rested").setValue(draft.note).onChange((value) => {
           draft.note = value;
           draft.dirty = true;
-          const mins = parseSleepDuration(draft.duration) ?? (this.logData.metrics[habit.id] ?? 0);
-          this.queueSave(habit.id, () => this.store.recordMetric(this.date, habit.id, mins, draft.note));
+          const mins = parseSleepDuration(draft.duration);
+          if (mins !== null || !draft.duration.trim()) this.queueMetric(habit.id, draft, mins, false);
         });
       });
 
@@ -1027,6 +1043,7 @@ export class EditHabitModal extends Modal {
     const latestTarget = this.habit.targetHistory.at(-1);
     let minimum = latestTarget?.min !== undefined ? String(latestTarget.min) : "30";
     let maximum = latestTarget?.max !== undefined ? String(latestTarget.max) : "";
+    const reference = referenceFields(this.habit.type === "tracker" ? targetForDate(this.habit, todayInZone(this.timezone)) : undefined);
 
     new Setting(contentEl).setName("Habit name").addText((input) => input
       .setValue(name)
@@ -1041,12 +1058,12 @@ export class EditHabitModal extends Modal {
 
     const habitTypeSetting = new Setting(contentEl)
       .setName("Habit type")
-      .setDesc("Build habit (positive target), avoidance habit (negative/avoid), or zero-goal tracker.");
+      .setDesc("Choose how the habit is logged and evaluated.");
 
     const categoryOptions = [
       { value: "build", label: "Build habit (positive target)" },
       { value: "avoidance", label: "Avoidance habit (negative / quit)" },
-      { value: "tracker", label: "Zero-goal tracker (non-streak)" }
+      { value: "tracker", label: "Metric tracker" }
     ];
 
     const targetSection = contentEl.createDiv({ cls: "temperans-habit-targets-section" });
@@ -1055,8 +1072,9 @@ export class EditHabitModal extends Modal {
     const updateSectionsVisibility = () => {
       targetSection.empty();
       sessionSection.empty();
+      const effectiveUnit = selectedUnitChoice === "custom" ? (customUnitValue || "count") : selectedUnitChoice;
 
-      if (isBooleanUnit(selectedUnitChoice === "custom" ? customUnitValue : selectedUnitChoice)) {
+      if (isBooleanUnit(effectiveUnit)) {
         targetSection.createEl("p", {
           cls: "temperans-habit-type-hint",
           text: habitCategory === "avoidance" ? "Record whether it occurred. No occurrence meets the goal."
@@ -1074,10 +1092,8 @@ export class EditHabitModal extends Modal {
             input.inputEl.step = "any";
           });
       } else if (habitCategory === "tracker") {
-        targetSection.createEl("p", {
-          cls: "temperans-habit-type-hint",
-          text: "Zero-goal habit: logs data without a target to reach or avoid. Missing a day will never break your daily streaks or lower your completion score."
-        });
+        const duration = this.habit.displayFormat === "duration" || this.habit.id === "sleep";
+        renderReferenceFields(targetSection, reference, duration ? "minutes" : effectiveUnit);
       } else {
         // Build habit
         new Setting(targetSection)
@@ -1182,11 +1198,12 @@ export class EditHabitModal extends Modal {
           }
         } else if (habitCategory === "tracker") {
           finalType = "tracker";
-          const lastIdx = targetHistory.length - 1;
-          if (lastIdx >= 0 && targetHistory[lastIdx].effectiveDate === today) {
-            targetHistory[lastIdx] = { effectiveDate: today };
-          } else {
-            targetHistory.push({ effectiveDate: today });
+          const bounds = booleanUnit ? {} : parseReferenceFields(reference);
+          if (!bounds) return new Notice("Use nonnegative reference values with the maximum at or above the minimum.");
+          const active = targetForDate(this.habit, today);
+          if (!active || active.min !== bounds.min || active.max !== bounds.max) {
+            targetHistory = [...targetHistory.filter(target => target.effectiveDate !== today), { effectiveDate: today, ...bounds }]
+              .sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate));
           }
         } else {
           finalType = isSessionHabit ? "session" : "metric";

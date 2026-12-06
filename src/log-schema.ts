@@ -20,7 +20,8 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 function numberOrUndefined(value: unknown): number | undefined {
-  const number = typeof value === "number" ? value : Number(value);
+  if (typeof value !== "number" && !(typeof value === "string" && value.trim())) return undefined;
+  const number = Number(value);
   return Number.isFinite(number) ? number : undefined;
 }
 
@@ -261,30 +262,32 @@ function typingSource(log: DailyLog): HabitSource | undefined {
 }
 
 /** Writes uniform top-level habit maps while preserving unrelated frontmatter. */
-export function serializeDailyLog(log: DailyLog, existing: Record<string, unknown>): Record<string, unknown> {
+export function serializeDailyLog(log: DailyLog, existing: Record<string, unknown>, previous?: DailyLog): Record<string, unknown> {
   const preserved = { ...existing };
   for (const key of OWNED_TOP_LEVEL_KEYS) delete preserved[key];
-  // v2 custom habits were scalar fields, so replace them with their maps.
-  for (const id of Object.keys(log.metrics)) delete preserved[id];
-  if (log.sessions) {
-    for (const id of Object.keys(log.sessions)) delete preserved[id];
-  }
-
   const habits: Record<string, Record<string, unknown>> = {};
-  const allHabitIds = new Set([...Object.keys(log.metrics), ...(log.sessions ? Object.keys(log.sessions) : [])]);
+  const allHabitIds = new Set([
+    ...Object.keys(log.metrics), ...Object.keys(log.sessions), ...Object.keys(log.metricNotes),
+    ...Object.keys(previous?.metrics ?? {}), ...Object.keys(previous?.metricNotes ?? {})
+  ]);
 
   for (const id of allHabitIds) {
     if (id === "typing" || id === "reading") continue;
+    delete preserved[id];
+    const fields = { ...asRecord(existing[id]) };
+    for (const key of ["value", "source", "note", "sessions"]) delete fields[key];
     const value = log.metrics[id];
     const source = sourceOrUndefined(log.metricSources[id]);
     const note = optionalNote(log.metricNotes[id]);
     const habitSessions = log.sessions?.[id];
-    habits[id] = {
+    const entry = {
+      ...fields,
       ...(value !== undefined ? { value } : {}),
       ...(source ? { source } : {}),
       ...(note ? { note } : {}),
       ...(habitSessions && habitSessions.length > 0 ? { sessions: habitSessions } : {})
     };
+    if (Object.keys(entry).length) habits[id] = entry;
   }
   const typingSourceValue = log.metricSources.typing ?? typingSource(log);
   const typingNote = optionalNote(log.typing.note);

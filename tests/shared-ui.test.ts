@@ -16,7 +16,9 @@ import { DashboardActionsModal } from "../src/dashboard-actions-modal";
 import { renderAddHabitForm } from "../src/habit-form";
 import { renderHealthConnectPanel } from "../src/integrations/health-connect-panel";
 import { renderPeerSyncSettings } from "../src/peer-sync/settings-panel";
-import { loadAnalyticsSummaryData, renderAnalyticsPanel } from "../src/analytics-panel";
+import { renderAnalyticsPanel } from "../src/analytics-panel";
+import { buildAnalyticsReport, reportPeriods } from "../src/analytics-report";
+import type { HabitDefinition } from "../src/types";
 import { emptyDailyLog } from "../src/log-schema";
 
 const makeStore = () => ({
@@ -159,43 +161,95 @@ describe("shared sync and analytics panels", () => {
     expect(service.forgetRemoteProfile).toHaveBeenCalledOnce();
   });
 
-  it("groups analytics by category and averages only eligible habits", async () => {
-    const store = makeStore();
-    const summary = await loadAnalyticsSummaryData({
-      ...store,
-      allLogsForYear: async () => new Map()
-    } as unknown as HabitStore, 2025);
+  it("groups analytics by category, averaging only habits with goals due", () => {
+    const day = "2025-01-01";
+    const habit: HabitDefinition = { id: "reading", name: "Reading", cadence: "daily", unit: "pages", enabled: true, targetHistory: [{ effectiveDate: day, min: 10 }] };
+    const summary = buildAnalyticsReport([habit], new Map(), reportPeriods({ kind: "year", anchor: day }, day), "UTC");
     const first = summary.habits[0];
-    const entry = (category: string, totalDays: number, consistencyRate: number) => ({
-      habit: { ...first.habit, category },
-      stats: { ...first.stats, totalDays, consistencyRate }
+    const entry = (category: string, dueGoals: number, completedGoals: number) => ({
+      ...first, habit: { ...habit, category }, current: { ...first.current, dueGoals, completedGoals }
     });
     const root = new Element();
     renderAnalyticsPanel(root.element(), { ...summary, habits: [
-      entry("", 1, 1), entry("Fitness", 10, 0.8), entry(" fitness ", 1, 0.4),
+      entry("", 1, 1), entry("Fitness", 10, 8), entry(" fitness ", 5, 2),
       entry("Fitness", 0, 0), entry("Study", 0, 0)
     ] });
     const headings = root.all().filter(node => node.cls === "temperans-analytics-group");
     expect(headings.map(node => node.children.map(child => child.textContent))).toEqual([
-      ["Fitness", "60% average consistency"], ["Study", "No eligible habits yet"], ["Uncategorized", "100% average consistency"]
+      ["Fitness", "60% average consistency"], ["Study"], ["Uncategorized", "100% average consistency"]
     ]);
   });
 
-  it("preserves each analytics entry point's peak date display", async () => {
-    const log = emptyDailyLog("2025-01-01");
+  it.each([true, false])("preserves the annual peak date display for the entry point (%s)", showDate => {
+    const day = "2025-01-01";
+    const log = emptyDailyLog(day);
     log.metrics.reading = 25;
-    const store = {
-      loadSettings: async () => ({ timezone: "UTC", habits: [{ id: "reading", name: "Reading", unit: "pages", cadence: "daily", enabled: true, targetHistory: [{ effectiveDate: "2020-01-01", min: 10 }] }] }),
-      allLogsForYear: async () => new Map([[log.date, log]])
-    };
-    for (const showDate of [true, false]) {
-      const root = new Element();
-      const summary = await loadAnalyticsSummaryData(store as unknown as HabitStore, 2025);
-      renderAnalyticsPanel(root.element(), summary, showDate);
-      const row = root.find(node => node.children.some(child => child.textContent === "Single-day peak"));
-      expect(row.children[1].textContent.startsWith("25 pages")).toBe(true);
-      expect(row.children[1].textContent.includes("2025")).toBe(showDate);
+    const habit: HabitDefinition = { id: "reading", name: "Reading", unit: "pages", cadence: "daily", enabled: true, targetHistory: [{ effectiveDate: day, min: 10 }] };
+    const report = buildAnalyticsReport([habit], new Map([[day, log]]), reportPeriods({ kind: "year", anchor: day }, day), "UTC");
+    const root = new Element();
+    renderAnalyticsPanel(root.element(), report, showDate);
+    const row = root.find(node => node.children.some(child => child.textContent === "Single-day peak"));
+    expect(row.children[1].textContent.startsWith("25 pages")).toBe(true);
+    expect(row.children[1].textContent.includes("2025")).toBe(showDate);
+  });
+
+  it("shows seven days for a partial week and distinguishes a zero reading from adjacent missing days", () => {
+    const log = emptyDailyLog("2025-01-08");
+    log.metrics.pain = 0;
+    const tracker: HabitDefinition = { id: "pain", name: "Pain level", type: "tracker", unit: "points", cadence: "daily", enabled: true,
+      targetHistory: [{ effectiveDate: "2025-01-07", min: 0, max: 3 }] };
+    const report = buildAnalyticsReport([tracker], new Map([[log.date, log]]), reportPeriods({ kind: "week", anchor: log.date }, "2025-01-09"), "UTC");
+    const root = new Element();
+    renderAnalyticsPanel(root.element(), report);
+    const details = root.find(node => node.tag === "details" && node.children[0].textContent === "Daily entries");
+    expect(details.children[1].children.map(row => row.children[1].textContent)).toEqual([
+      "Before tracking", "Unlogged", "0 points", "Unlogged", "Upcoming", "Upcoming", "Upcoming"
+    ]);
+    expect(root.textContent).toContain("1 of 1 logged day");
+    expect(root.textContent).not.toContain("Total volume");
+  });
+
+  it("compares avoidance limits across a week with no entries and a week with a slip", () => {
+    const slip = emptyDailyLog("2024-12-30");
+    slip.metrics.smoking = 1;
+    const habit: HabitDefinition = { id: "smoking", name: "Smoking", type: "avoidance", unit: "count",
+      cadence: "daily", enabled: true, targetHistory: [{ effectiveDate: slip.date, max: 0 }] };
+    const today = "2025-01-07";
+    const report = buildAnalyticsReport([habit], new Map([[slip.date, slip]]), reportPeriods({ kind: "week", anchor: today }, today), "UTC");
+    const root = new Element();
+    renderAnalyticsPanel(root.element(), report);
+    const metrics = root.all().filter(node => node.cls === "temperans-analytics-row");
+    const value = (label: string) => metrics.find(row => row.children[0].textContent === label)?.children[1].textContent;
+    expect(value("Within limit")).toBe("2 of 2 days (100%)");
+    expect(value("Days recorded")).toBe("0 of 2");
+    expect(value("Consistency change")).toBe("+50%");
+    const comparison = root.find(node => node.tag === "details" && node.cls === "temperans-report-comparison");
+    expect(comparison.children[0].tag).toBe("summary");
+    expect(comparison.textContent).toContain("Previous1 of 2 · 50%");
+    expect(comparison.textContent).toContain("Current2 of 2 · 100%");
+    expect(metrics.filter(row => row.children[1].textContent === "No occurrence logged")).toHaveLength(2);
+    expect(metrics.filter(row => row.children[1].textContent === "Upcoming")).toHaveLength(5);
+  });
+
+  it("displays the absolute yes-rate difference for recorded responses", () => {
+    const habit: HabitDefinition = { id: "outdoors", name: "Went outdoors", type: "tracker", unit: "boolean",
+      cadence: "daily", enabled: true, targetHistory: [{ effectiveDate: "2026-11-01" }] };
+    const logs = new Map<string, ReturnType<typeof emptyDailyLog>>();
+    for (const [month, yesDays] of [["11", 5], ["12", 4]] as const) {
+      for (let day = 1; day <= 6; day++) {
+        const log = emptyDailyLog(`2026-${month}-0${day}`);
+        log.metrics.outdoors = Number(day <= yesDays);
+        logs.set(log.date, log);
+      }
     }
+    const day = "2026-12-06";
+    const report = buildAnalyticsReport([habit], logs, reportPeriods({ kind: "month", anchor: day }, day), "UTC");
+    const root = new Element();
+    renderAnalyticsPanel(root.element(), report);
+    const comparison = root.find(node => node.tag === "details" && node.cls === "temperans-report-comparison");
+    expect(comparison.children[0].textContent).toBe("Yes rate change-16.7%");
+    expect(comparison.textContent).toContain("Previous5 of 6 · 83.3%");
+    expect(comparison.textContent).toContain("Current4 of 6 · 66.7%");
   });
 });
 

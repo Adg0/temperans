@@ -9,6 +9,7 @@ import { defaultWidgetRegistry, DashboardWidgetRegistry } from "./registry";
 import { ensureDashboardFile, loadDashboardLayout } from "./layout-loader";
 import { StagedDashboard, WidgetEntry } from "./staged-renderer";
 import { VisibilityGate } from "./visibility";
+import { validDashboardFilter } from "./filter";
 
 export const DASHBOARD_VIEW_TYPE = "temperans-habit-dashboard";
 const COMPACT_PANE_MAX = 720;
@@ -112,7 +113,7 @@ export class HabitDashboardView extends ItemView {
     if (!this.hasOpened) {
       this.year = yearOf(today); this.month = monthOf(today); this.selectedDate = today; this.hasOpened = true;
     }
-    if (this.habitFilter !== "overall" && !settings.habits.some(h => h.id === this.habitFilter && h.enabled)) this.habitFilter = "overall";
+    this.habitFilter = validDashboardFilter(settings.habits, this.habitFilter);
     await abortable(ensureDashboardFile(this.app, this.host.store.folderPath), signal);
     const layout = await abortable(loadDashboardLayout(this.app, this.host.store.folderPath), signal);
     checkAbort(signal);
@@ -131,7 +132,12 @@ export class HabitDashboardView extends ItemView {
       habitFilter: this.habitFilter, settings, logs: new Map(), evaluations: new Map(), analytics: new Map(), dates,
       today, isCompact: this.isCompact, calendarMode, dayButtons: this.dayButtons,
       onSelectDay: date => this.selectDay(date),
-      onSelectHabit: id => { this.habitFilter = id; void this.refresh(); },
+      onSelectHabit: filter => {
+        this.habitFilter = filter;
+        void this.staged?.selectFilter(filter).catch(error => {
+          if (!isAbort(error)) new Notice(error instanceof Error ? error.message : "Could not filter the dashboard.");
+        });
+      },
       onNavigatePeriod: delta => {
         if (calendarMode === "month") { const next = new Date(Date.UTC(this.year, this.month - 1 + delta, 1)); this.year = next.getUTCFullYear(); this.month = next.getUTCMonth() + 1; }
         else this.year += delta;

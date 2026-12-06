@@ -11,7 +11,8 @@ import { TemperansCodeblockChild } from "./dashboard/codeblock";
 import { todayInZone } from "./date";
 import { HabitLogModal } from "./modals";
 import { HabitAnalyticsModal } from "./analytics-modal";
-import { loadAnalyticsSummaryData } from "./analytics-panel";
+import { loadAnalyticsReport } from "./analytics-report-loader";
+import { visibleAnalyticsReport } from "./analytics-share";
 import { saveAnalyticsExport } from "./analytics-export";
 import { HealthConnectImportSummary, importHealthConnectStaging, openThirdPartySyncHub } from "./integrations";
 import { syncHabitFromEndpoint, testEndpointConnection } from "./integrations/endpoint-runner";
@@ -411,7 +412,12 @@ export default class TemperansHabitsPlugin extends Plugin {
 
   private async saveCurrentAnalyticsSummary(format: "json" | "csv"): Promise<void> {
     try {
-      const summary = await loadAnalyticsSummaryData(this.store);
+      const visible = visibleAnalyticsReport(activeDocument);
+      if (!visible && activeDocument.querySelector(".temperans-report-toolbar")) {
+        new Notice("Select a report with data to share.");
+        return;
+      }
+      const summary = visible ?? await loadAnalyticsReport(this.store);
       if (!summary.habits.length) {
         new Notice("No enabled habits to share.");
         return;

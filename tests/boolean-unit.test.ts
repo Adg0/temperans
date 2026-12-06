@@ -7,6 +7,7 @@ import { calculateGoalProgress, evaluateDailyLog, evaluatePeriodGoal } from "../
 import { calculateHabitAnalytics } from "../src/analytics";
 import { formatValue } from "../src/dashboard/format";
 import { renderAnalyticsPanel } from "../src/analytics-panel";
+import { buildAnalyticsReport, reportPeriods } from "../src/analytics-report";
 import { HabitLogModal } from "../src/modals";
 import type { HabitDefinition } from "../src/types";
 import { memoryVault } from "./helpers/memory-vault";
@@ -99,8 +100,8 @@ describe("Boolean habit unit", () => {
 
   it("shows consistency and streaks without count-style averages in the analytics summary", () => {
     const root = new Element();
-    const stats = calculateHabitAnalytics(habit, [day], new Map([[day, log(day, true)]]), day);
-    renderAnalyticsPanel(root.element(), { year: 2026, asOfDate: day, timezone: "UTC", habits: [{ habit, stats }] });
+    const periods = reportPeriods({ kind: "year", anchor: day }, day);
+    renderAnalyticsPanel(root.element(), buildAnalyticsReport([habit], new Map([[day, log(day, true)]]), periods, "UTC"));
     expect(root.textContent).toContain("100%");
     expect(root.textContent).toContain("Current streak");
     expect(root.textContent).not.toContain("Avg /");

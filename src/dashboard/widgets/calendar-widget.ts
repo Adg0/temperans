@@ -1,6 +1,7 @@
 import { setIcon } from "obsidian";
 import { daysInMonth, formatDate, monthLongName, monthShortName, weekdayIndexMonday } from "../../date";
 import { calculateGoalProgress, earliestEffectiveDate, evaluatePeriodGoal } from "../../evaluation";
+import { categoryDayScore, DashboardCategory, selectedCategory } from "../filter";
 import { cadenceLabel, formatValue, targetLabel } from "../format";
 import { DashboardWidget, WidgetContext } from "../types";
 import { HabitDefinition, HabitEvaluation, PeriodEvaluation } from "../../types";
@@ -16,6 +17,17 @@ function intensity(score: number | null): number {
 
 function scoreForHabit(item: HabitEvaluation): number {
   return calculateGoalProgress(item.value, item.target, item.habit).progress;
+}
+
+interface CalendarSelection {
+  habit?: HabitDefinition;
+  category?: DashboardCategory;
+}
+
+function calendarSelection(ctx: WidgetContext): CalendarSelection {
+  const category = selectedCategory(ctx.settings.habits, ctx.habitFilter);
+  return category || ctx.habitFilter === "overall" ? { category }
+    : { habit: ctx.settings.habits.find(habit => habit.id === ctx.habitFilter) };
 }
 
 function buildCellTooltip(
@@ -42,11 +54,6 @@ function buildCellTooltip(
     return `${formatDate(date)} — ${formatValue(periodEvaluation.value, selectedHabit.unit, selectedHabit)} / ${targetLabel(periodEvaluation.target, selectedHabit)}${statusDetail} (${periodEvaluation.startDate}–${periodEvaluation.endDate})`;
   }
   if (selectedHabit && habitEvaluation) {
-    if (selectedHabit.type === "tracker") {
-      return habitEvaluation.value > 0
-        ? `${formatDate(date)} — Tracked: ${formatValue(habitEvaluation.value, selectedHabit.unit, selectedHabit)}`
-        : `${formatDate(date)} — Not logged`;
-    }
     if (selectedHabit.type === "avoidance") {
       const maxLimit = habitEvaluation.target?.max ?? 0;
       if (habitEvaluation.value <= maxLimit) {
@@ -80,15 +87,23 @@ export class CalendarWidget implements DashboardWidget {
     container.empty();
     container.addClass("temperans-calendar-section");
 
-    const selectedHabit = ctx.habitFilter === "overall" ? undefined : ctx.settings.habits.find((h) => h.id === ctx.habitFilter);
+    const selection = calendarSelection(ctx);
+    const { habit: selectedHabit, category } = selection;
+    container.setAttribute("data-calendar-filter", ctx.habitFilter);
 
     const titleEl = container.createEl("h3", { cls: "temperans-calendar-title" });
     titleEl.createSpan({
-      text: !selectedHabit ? "Daily consistency" : `${selectedHabit.name} — ${cadenceLabel(selectedHabit.cadence)} goal`
+      text: category ? `${category.label} · daily consistency`
+        : selectedHabit?.type === "tracker" ? `${selectedHabit.name} — recorded days`
+        : selectedHabit ? `${selectedHabit.name} — ${cadenceLabel(selectedHabit.cadence)} goal` : "Daily consistency"
     });
 
-    const infoText = !selectedHabit
+    const infoText = category
+      ? "Each day shows the share of active daily goals met in this category. Dashed cells had no active daily goals."
+      : !selectedHabit
       ? "Darker cells mean more daily targets were completed. Weekly and monthly goals are kept out of this score."
+      : selectedHabit.type === "tracker"
+      ? "Highlighted days have a recorded measurement."
       : selectedHabit.cadence === "daily"
       ? "Darker cells mean this day’s target was met."
       : `Each cell shows cumulative ${selectedHabit.cadence} progress from the period’s start through that date.`;
@@ -107,58 +122,59 @@ export class CalendarWidget implements DashboardWidget {
 
     const mode = config?.mode === "year" ? "year" : config?.mode === "month" ? "month" : "auto";
     const isMonthView = mode === "month" || (mode === "auto" && ctx.isCompact);
-    const showLegend = config?.showLegend !== false;
+    const hasDailyGoals = !category || category.habits.some(habit =>
+      habit.cadence === "daily" && habit.type !== "tracker" && habit.targetHistory.some(target =>
+        habit.type === "avoidance" || isBooleanUnit(habit.unit) || target.min !== undefined || target.max !== undefined));
+
+    if (!hasDailyGoals) {
+      container.createEl("p", { cls: "temperans-empty-detail", text: "No daily goals in this category." });
+    } else if (isMonthView) {
+      container.createEl("p", { cls: "temperans-month-summary", text: this.getMonthSummaryText(ctx, selection) });
+    }
 
     if (isMonthView) {
-      this.renderMonthGrid(container, ctx, selectedHabit, showLegend);
+      this.renderMonthGrid(container, ctx, selection);
     } else {
-      this.renderYearHeatmap(container, ctx, selectedHabit, showLegend);
+      this.renderYearHeatmap(container, ctx, selection);
+    }
+    if (hasDailyGoals && config?.showLegend !== false) {
+      const legend = container.createDiv({ cls: "temperans-legend" });
+      legend.createSpan({ text: "Less" });
+      for (let value = 0; value <= 4; value += 1) legend.createSpan({ cls: `temperans-legend-cell intensity-${value}` });
+      legend.createSpan({ text: "More" });
     }
   }
 
   update(container: HTMLElement, ctx: WidgetContext, config?: Record<string, unknown>): void {
-    const selectedHabit = ctx.habitFilter === "overall" ? undefined : ctx.settings.habits.find((h) => h.id === ctx.habitFilter);
+    if (container.getAttribute("data-calendar-filter") !== ctx.habitFilter) {
+      this.render(container, ctx, config);
+      return;
+    }
+    const selection = calendarSelection(ctx);
     const mode = config?.mode === "year" ? "year" : config?.mode === "month" ? "month" : "auto";
     const isMonthView = mode === "month" || (mode === "auto" && ctx.isCompact);
 
     if (isMonthView) {
       const summary = container.querySelector<HTMLElement>(".temperans-month-summary");
       if (summary) {
-        summary.textContent = this.getMonthSummaryText(ctx, selectedHabit);
+        summary.textContent = this.getMonthSummaryText(ctx, selection);
       }
     }
 
     const cellDates = isMonthView ? daysInMonth(ctx.year, ctx.month) : ctx.dates;
     for (const date of cellDates) {
       const cell = ctx.dayButtons.get(date);
-      if (!cell) continue;
-      const isFuture = date > ctx.today;
-      const evaluation = ctx.evaluations.get(date);
-      const habitEvaluation = selectedHabit ? evaluation?.habits.find((item) => item.habit.id === selectedHabit.id) : undefined;
-      const periodEvaluation = !isFuture && selectedHabit && selectedHabit.cadence !== "daily" ? evaluatePeriodGoal(selectedHabit, date, ctx.logs) : undefined;
-      const score = isFuture ? null : periodEvaluation ? periodEvaluation.progress : habitEvaluation && habitEvaluation.status !== "not-applicable" ? scoreForHabit(habitEvaluation) : habitEvaluation && habitEvaluation.value > 0 ? scoreForHabit(habitEvaluation) : evaluation?.score ?? null;
-      const tooltip = buildCellTooltip(date, isFuture, selectedHabit, habitEvaluation, periodEvaluation, evaluation?.score ?? null);
-      const selected = date === ctx.selectedDate;
-      const isToday = date === ctx.today;
-
-      cell.className = `temperans-day intensity-${intensity(score)}${isFuture ? " is-future" : ""}${selected ? " is-selected" : ""}${isToday ? " is-today" : ""}`;
-      cell.setAttribute("aria-label", tooltip);
-      cell.setAttribute("aria-pressed", selected ? "true" : "false");
-      if (isToday) cell.setAttribute("aria-current", "date");
-      else cell.removeAttribute("aria-current");
-      cell.disabled = isFuture;
-      cell.tabIndex = selected && !isFuture ? 0 : -1;
+      if (cell) this.updateDayCell(cell, date, ctx, selection);
     }
   }
 
-  private renderYearHeatmap(section: HTMLElement, ctx: WidgetContext, selectedHabit: HabitDefinition | undefined, showLegend = true): void {
+  private renderYearHeatmap(section: HTMLElement, ctx: WidgetContext, selection: CalendarSelection): void {
     const layout = section.createDiv({ cls: "temperans-heatmap-layout" });
     const weekdays = layout.createDiv({ cls: "temperans-weekdays" });
-    ["Mon", "", "Wed", "", "Fri", "", ""].forEach((day) => weekdays.createSpan({ text: day }));
+    ["", "Tue", "", "Thu", "", "Sat", ""].forEach((day) => weekdays.createSpan({ text: day }));
 
-    const main = layout.createDiv({ cls: "temperans-heatmap-main" });
-    const labels = main.createDiv({ cls: "temperans-month-labels" });
-    const grid = main.createDiv({ cls: "temperans-heatmap" });
+    const labels = layout.createDiv({ cls: "temperans-month-labels" });
+    const grid = layout.createDiv({ cls: "temperans-heatmap" });
     const firstOffset = ctx.dates.length ? weekdayIndexMonday(ctx.dates[0]) : 0;
     let previousColumn = 0;
 
@@ -174,25 +190,22 @@ export class CalendarWidget implements DashboardWidget {
     }
 
     ctx.dates.forEach((date, index) => {
-      const cell = this.createDayCell(grid, date, ctx, selectedHabit);
+      const cell = this.createDayCell(grid, date, ctx, selection);
       const ordinal = index + firstOffset;
       cell.style.gridColumnStart = String(Math.floor(ordinal / 7) + 1);
       cell.style.gridRowStart = String((ordinal % 7) + 1);
     });
 
     this.bindDayKeyboard(grid, ctx.dates.filter((date) => date <= ctx.today), { leftRight: 7, upDown: 1 }, ctx);
-
-    if (showLegend) {
-      const legend = section.createDiv({ cls: "temperans-legend" });
-      legend.createSpan({ text: "Less" });
-      for (let value = 0; value <= 4; value += 1) legend.createSpan({ cls: `temperans-legend-cell intensity-${value}` });
-      legend.createSpan({ text: "More" });
-    }
   }
 
-  private getMonthSummaryText(ctx: WidgetContext, selectedHabit: HabitDefinition | undefined): string {
+  private getMonthSummaryText(ctx: WidgetContext, { habit: selectedHabit, category }: CalendarSelection): string {
     const monthDates = daysInMonth(ctx.year, ctx.month);
     const monthName = monthLongName(ctx.month);
+    if (selectedHabit?.type === "tracker") {
+      const logged = monthDates.filter(date => date <= ctx.today && ctx.logs.get(date)?.metrics[selectedHabit.id] !== undefined).length;
+      return `${monthName} · ${logged} recorded day${logged === 1 ? "" : "s"}`;
+    }
     const effectiveStart = selectedHabit ? earliestEffectiveDate(selectedHabit) : undefined;
     const eligibleDates = monthDates.filter((date) => date <= ctx.today && (!effectiveStart || date >= effectiveStart));
 
@@ -200,6 +213,7 @@ export class CalendarWidget implements DashboardWidget {
       .map((date) => {
         const evaluation = ctx.evaluations.get(date);
         if (!evaluation) return undefined;
+        if (category) return categoryDayScore(evaluation, category).score;
         if (selectedHabit) {
           if (selectedHabit.cadence !== "daily") {
             return evaluatePeriodGoal(selectedHabit, date, ctx.logs).progress;
@@ -221,62 +235,68 @@ export class CalendarWidget implements DashboardWidget {
     return `${monthName}: ${Math.round(monthAverage * 100)}% ${consistencyLabel} across ${monthScores.length} active day${monthScores.length === 1 ? "" : "s"}.`;
   }
 
-  private renderMonthGrid(section: HTMLElement, ctx: WidgetContext, selectedHabit: HabitDefinition | undefined, showLegend = true): void {
+  private renderMonthGrid(section: HTMLElement, ctx: WidgetContext, selection: CalendarSelection): void {
     const monthDates = daysInMonth(ctx.year, ctx.month);
-    section.createEl("p", {
-      cls: "temperans-month-summary",
-      text: this.getMonthSummaryText(ctx, selectedHabit)
-    });
 
     const grid = section.createDiv({ cls: "temperans-month-grid" });
     ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].forEach((day) => grid.createSpan({ text: day, cls: "temperans-month-weekday" }));
     const offset = monthDates.length ? weekdayIndexMonday(monthDates[0]) : 0;
     for (let i = 0; i < offset; i += 1) grid.createDiv({ cls: "temperans-month-pad" });
-    for (const date of monthDates) this.createDayCell(grid, date, ctx, selectedHabit, true);
+    for (const date of monthDates) this.createDayCell(grid, date, ctx, selection, true);
 
     this.bindDayKeyboard(grid, monthDates.filter((date) => date <= ctx.today), { leftRight: 1, upDown: 7 }, ctx);
-
-    if (showLegend) {
-      const legend = section.createDiv({ cls: "temperans-legend" });
-      legend.createSpan({ text: "Less" });
-      for (let value = 0; value <= 4; value += 1) legend.createSpan({ cls: `temperans-legend-cell intensity-${value}` });
-      legend.createSpan({ text: "More" });
-    }
   }
 
   private createDayCell(
     parent: HTMLElement,
     date: string,
     ctx: WidgetContext,
-    selectedHabit: HabitDefinition | undefined,
+    selection: CalendarSelection,
     showDayNumber = false
   ): HTMLButtonElement {
-    const isFuture = date > ctx.today;
-    const evaluation = ctx.evaluations.get(date);
-    const habitEvaluation = selectedHabit ? evaluation?.habits.find((item) => item.habit.id === selectedHabit.id) : undefined;
-    const periodEvaluation = !isFuture && selectedHabit && selectedHabit.cadence !== "daily" ? evaluatePeriodGoal(selectedHabit, date, ctx.logs) : undefined;
-    const score = isFuture ? null : periodEvaluation ? periodEvaluation.progress : habitEvaluation && habitEvaluation.status !== "not-applicable" ? scoreForHabit(habitEvaluation) : habitEvaluation && habitEvaluation.value > 0 ? scoreForHabit(habitEvaluation) : evaluation?.score ?? null;
-    const tooltip = buildCellTooltip(date, isFuture, selectedHabit, habitEvaluation, periodEvaluation, evaluation?.score ?? null);
-    const selected = date === ctx.selectedDate;
-    const isToday = date === ctx.today;
-
-    const cell = parent.createEl("button", {
-      cls: `temperans-day intensity-${intensity(score)}${isFuture ? " is-future" : ""}${selected ? " is-selected" : ""}${isToday ? " is-today" : ""}`,
-      attr: {
-        type: "button",
-        "aria-label": tooltip,
-        "data-date": date,
-        "aria-pressed": selected ? "true" : "false",
-        ...(isToday ? { "aria-current": "date" } : {})
-      }
-    });
-
+    const cell = parent.createEl("button", { attr: { type: "button", "data-date": date } });
+    this.updateDayCell(cell, date, ctx, selection);
     if (showDayNumber) cell.createSpan({ text: String(Number(date.slice(8))), cls: "temperans-day-number" });
-    cell.disabled = isFuture;
-    cell.tabIndex = selected && !isFuture ? 0 : -1;
-    if (evaluation) cell.onclick = () => ctx.onSelectDay(date);
+    if (ctx.evaluations.has(date)) cell.onclick = () => ctx.onSelectDay(date);
     ctx.dayButtons.set(date, cell);
     return cell;
+  }
+
+  private updateDayCell(cell: HTMLButtonElement, date: string, ctx: WidgetContext, { habit, category }: CalendarSelection): void {
+    const isFuture = date > ctx.today;
+    const evaluation = ctx.evaluations.get(date);
+    let score: number | null;
+    let tooltip: string;
+    if (category && !isFuture) {
+      const day = evaluation && categoryDayScore(evaluation, category);
+      score = day?.score ?? null;
+      const result = day && day.score !== null
+        ? `${day.completed} of ${day.eligible} ${day.eligible === 1 ? "goal" : "goals"} met · ${Math.round(day.score * 100)}%`
+        : "No active daily goals";
+      tooltip = `${formatDate(date)} — ${category.label} · ${result}`;
+    } else if (habit?.type === "tracker") {
+      const reading = ctx.logs.get(date)?.metrics[habit.id];
+      score = isFuture || reading === undefined ? null : 1;
+      tooltip = isFuture ? `${formatDate(date)} — future date` : reading !== undefined
+        ? `${formatDate(date)} — ${formatValue(reading, habit.unit, habit)}`
+        : `${formatDate(date)} — Not logged`;
+    } else {
+      const item = habit && evaluation?.habits.find(item => item.habit.id === habit.id);
+      const period = !isFuture && habit && habit.cadence !== "daily" ? evaluatePeriodGoal(habit, date, ctx.logs) : undefined;
+      score = isFuture ? null : period ? period.progress
+        : item && (item.status !== "not-applicable" || item.value > 0) ? scoreForHabit(item) : evaluation?.score ?? null;
+      tooltip = buildCellTooltip(date, isFuture, habit, item, period, evaluation?.score ?? null);
+    }
+    const selected = date === ctx.selectedDate;
+    const isToday = date === ctx.today;
+    const noGoals = category && !isFuture && score === null;
+    cell.className = `temperans-day intensity-${intensity(score)}${noGoals ? " is-ineligible" : ""}${isFuture ? " is-future" : ""}${selected ? " is-selected" : ""}${isToday ? " is-today" : ""}`;
+    cell.setAttribute("aria-label", tooltip);
+    cell.setAttribute("aria-pressed", selected ? "true" : "false");
+    if (isToday) cell.setAttribute("aria-current", "date");
+    else cell.removeAttribute("aria-current");
+    cell.disabled = isFuture;
+    cell.tabIndex = selected && !isFuture ? 0 : -1;
   }
 
   private bindDayKeyboard(grid: HTMLElement, navigable: string[], steps: { leftRight: number; upDown: number }, ctx: WidgetContext): void {

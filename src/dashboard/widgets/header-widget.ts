@@ -1,6 +1,7 @@
 import { groupByHabitCategory } from "../../habit-category";
 import { refreshInBackground } from "../background-refresh";
 import { calendarModeFor } from "../format";
+import { categoryFilterValue, selectedCategory } from "../filter";
 import { setIcon } from "obsidian";
 import { formatMonthYear, yearOf } from "../../date";
 import { createTemperansDropdown } from "../../dropdown";
@@ -43,7 +44,7 @@ export class HeaderWidget implements DashboardWidget {
         ctx.app,
         ctx.host.store,
         ctx.today,
-        ctx.settings.habits.filter((h) => h.enabled),
+        selectedCategory(ctx.settings.habits, ctx.habitFilter)?.habits ?? ctx.settings.habits.filter((h) => h.enabled),
         undefined,
         async () => refreshInBackground(ctx),
         async (habitId) => {
@@ -100,23 +101,14 @@ export class HeaderWidget implements DashboardWidget {
       }
 
       if (showFilter) {
-        const filter = controls.createDiv({ cls: "temperans-header-filter" });
-        const groups = groupByHabitCategory(ctx.settings.habits.filter(h => h.enabled), h => h.category);
-        createTemperansDropdown(filter, {
-          value: ctx.habitFilter,
-          options: [
-            { value: "overall", label: "Overall daily consistency" },
-            ...groups.flatMap(group => group.items.map(h => ({ value: h.id, label: `${h.name} (${h.cadence})`, group })))
-          ],
-          ariaLabel: "Choose a habit heat map",
-          className: "temperans-dashboard-dropdown",
-          onChange: (value) => ctx.onSelectHabit(value)
-        });
+        this.renderFilter(controls.createDiv({ cls: "temperans-header-filter" }), ctx);
       }
     }
   }
 
   update(container: HTMLElement, ctx: WidgetContext, config?: Record<string, unknown>): void {
+    const filter = container.querySelector<HTMLElement>(".temperans-header-filter");
+    if (filter && filter.dataset.value !== ctx.habitFilter) this.renderFilter(filter, ctx);
     if (config?.showPeriodNav === false) return;
     const monthMode = (ctx.calendarMode ?? calendarModeFor(ctx.isCompact)) === "month";
     const label = container.querySelector<HTMLButtonElement>(".temperans-year");
@@ -132,6 +124,33 @@ export class HeaderWidget implements DashboardWidget {
     if (nextBtn) {
       this.updateNextButtonState(nextBtn, ctx);
     }
+  }
+
+  private renderFilter(filter: HTMLElement, ctx: WidgetContext): void {
+    filter.empty();
+    filter.dataset.value = ctx.habitFilter;
+    const groups = groupByHabitCategory(ctx.settings.habits.filter(h => h.enabled), h => h.category);
+    createTemperansDropdown(filter, {
+      value: ctx.habitFilter,
+      options: [
+        { value: "overall", label: "Overall daily consistency" },
+        ...groups.flatMap(group => [
+          ...(group.label ? [{
+            value: categoryFilterValue(group.items[0]?.category),
+            label: group.label,
+            selectedLabel: `${group.label} · daily consistency`,
+            group
+          }] : []),
+          ...group.items.map(h => ({ value: h.id, label: `${h.name} (${h.cadence})`, group }))
+        ])
+      ],
+      ariaLabel: "Choose a habit or category heat map",
+      className: "temperans-dashboard-dropdown",
+      onChange: (value) => {
+        filter.dataset.value = value;
+        ctx.onSelectHabit(value);
+      }
+    });
   }
 
   private updateNextButtonState(nextBtn: HTMLButtonElement, ctx: WidgetContext): void {

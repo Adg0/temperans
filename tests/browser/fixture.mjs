@@ -8,9 +8,10 @@ import { ThirdPartySyncHubModal } from '../../src/integrations/sync-hub-modal';
 import { renderAddHabitForm } from '../../src/habit-form';
 import { HabitLogModal } from '../../src/modals';
 import { HabitDashboardView } from '../../src/dashboard/view';
-import { evaluateDailyLog } from '../../src/evaluation';
+import { HabitAnalyticsModal } from '../../src/analytics-modal';
+import { evaluateDailyLog, periodBounds } from '../../src/evaluation';
 import { emptyDailyLog } from '../../src/log-schema';
-import { todayInZone } from '../../src/date';
+import { addDays, todayInZone } from '../../src/date';
 
 const habits = Array.from({ length: 24 }, (_, i) => ({
   id: `habit-${i}`, name: i === 0 ? 'A long habit name for practicing daily concentration' : `Daily habit ${i + 1}`,
@@ -89,6 +90,30 @@ window.renderFixture = async (kind, options = {}) => {
       }
     };
     new PeerSyncModal(app, service).open();
+  } else if (kind === 'analytics') {
+    const monday = addDays(periodBounds(today, 'weekly').startDate, -7);
+    const reportLogs = new Map();
+    for (const [offset, value] of [[-7, 72], [0, 0], [1, 73], [2, 74.2]]) {
+      const day = addDays(monday, offset);
+      const entry = emptyDailyLog(day);
+      entry.metrics.weight = value;
+      entry.metrics.walk = 1;
+      reportLogs.set(day, entry);
+    }
+    const weight = { id: 'weight', name: 'Body weight', category: 'Health', unit: 'kg', enabled: true,
+      type: 'tracker', cadence: 'daily', targetHistory: [{ effectiveDate: '2000-01-01', min: 72, max: 74 }] };
+    const walk = { id: 'walk', name: 'Walk', unit: 'boolean', enabled: true,
+      cadence: 'daily', targetHistory: [{ effectiveDate: '2000-01-01' }] };
+    window.reportExports = {};
+    const exportApp = { ...app, vault: { ...app.vault, adapter: { exists: async () => true },
+      create: async (path, content) => { window.reportExports[path] = content; } } };
+    new HabitAnalyticsModal(exportApp, {
+      ...store, loadSettings: async () => ({ timezone: 'UTC', habits: [weight, walk] }),
+      logsForDates: async dates => {
+        window.fixtureRangeRequests.push([...dates]);
+        return new Map([...reportLogs].filter(([day]) => dates.includes(day)));
+      }
+    }).open();
   } else if (kind === 'embed') {
     document.body.style.overflow = 'auto';
     document.body.createDiv().style.height = '2000px';

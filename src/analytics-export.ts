@@ -1,64 +1,114 @@
 import { App, normalizePath } from "obsidian";
 import type { HabitStore } from "./data";
-import type { AnalyticsSummaryData } from "./analytics-panel";
+import { reportComparison } from "./analytics-comparison";
+import type { AnalyticsReport, HabitReport } from "./analytics-report";
+import { isBooleanUnit } from "./habit-options";
 
 export type AnalyticsExportFormat = "json" | "csv";
 
-function exportRows(summary: AnalyticsSummaryData) {
-  return summary.habits.map(({ habit, stats }) => ({
-    habitId: habit.id,
-    habitName: habit.name,
-    type: habit.type ?? "metric",
-    cadence: habit.cadence,
-    unit: habit.unit,
-    totalVolume: stats.totalVolume,
-    activeDays: stats.activeDays,
-    eligibleDays: stats.totalDays,
-    completedDays: stats.completedDays,
-    partialDays: stats.partialDays,
-    missedDays: stats.missedDays,
-    consistencyPercent: Math.round(stats.consistencyRate * 10000) / 100,
-    averageActiveDay: stats.averageActiveDays,
-    ...(stats.periodAverage == null ? {} : { averageCadencePeriod: stats.periodAverage }),
-    currentStreak: stats.currentStreak,
-    bestStreak: stats.bestStreak,
-    peakValue: stats.peakValue,
-    peakDate: stats.peakDate
-  }));
+function periodMetadata({ period, timezone }: AnalyticsReport) {
+  return {
+    kind: period.kind,
+    ...(period.kind === "year" ? { year: Number(period.current.start.slice(0, 4)) } : {}),
+    ...period.current,
+    timezone,
+    comparison: period.previous
+  };
 }
 
-export function buildAnalyticsJson(summary: AnalyticsSummaryData): string {
+type ExportRow = Record<string, string | number | object | null | undefined>;
+
+function exportRow(entry: HabitReport, report: AnalyticsReport): ExportRow {
+  const { habit, current } = entry;
+  const tracker = habit.type === "tracker";
+  const boolean = isBooleanUnit(habit.unit);
+  const measurement = current.measurement;
+  const comparison = reportComparison(entry, report.period);
+  const unit = habit.displayFormat === "duration" || habit.id === "sleep" ? "minutes" : habit.unit;
+  return {
+    habitId: habit.id,
+    habitName: habit.name,
+    category: report.category === undefined ? habit.category : undefined,
+    type: habit.type ?? "metric",
+    cadence: habit.cadence,
+    unit,
+    configuredUnit: unit !== habit.unit ? habit.unit : undefined,
+    eligibleDays: current.eligibleDays,
+    loggedDays: current.loggedDays,
+    targetMin: current.target?.min,
+    targetMax: current.target?.max,
+    targetChanges: current.targetChanges.length ? current.targetChanges : undefined,
+    ...(tracker ? {} : {
+      completedGoals: current.completedGoals,
+      dueGoals: current.dueGoals,
+      consistencyPercent: current.dueGoals ? Number((100 * current.completedGoals / current.dueGoals).toFixed(2)) : undefined,
+      ...(report.period.kind === "year" ? { currentStreak: current.currentStreak, bestStreak: current.bestStreak } : {}),
+      goalValue: current.goal?.value,
+      goalStart: current.goal?.start,
+      goalEnd: current.goal?.end
+    }),
+    ...(!tracker && !boolean ? {
+      totalVolume: current.totalVolume,
+      activeDays: current.activeDays,
+      averageActiveDay: current.activeDays ? current.averageActiveDay : undefined,
+      averageCadencePeriod: current.averageCadence ?? undefined,
+      peakValue: current.peakValue ?? undefined,
+      peakDate: current.peakDate ?? undefined
+    } : {}),
+    ...(tracker && boolean ? { yesDays: current.totalVolume, noDays: current.loggedDays - current.totalVolume } : {}),
+    ...(measurement ? {
+      observedMin: measurement.min ?? undefined,
+      observedMax: measurement.max ?? undefined,
+      median: measurement.median ?? undefined,
+      latest: measurement.latest ?? undefined,
+      comparableDays: measurement.comparable,
+      withinTargetDays: measurement.within,
+      belowTargetDays: measurement.below,
+      aboveTargetDays: measurement.above
+    } : {}),
+    ...(comparison ? {
+      comparisonMetric: comparison.metric,
+      comparisonCurrent: comparison.current,
+      comparisonPrevious: comparison.previous,
+      comparisonChange: comparison.delta
+    } : {}),
+    dailyEntries: current.days
+  };
+}
+
+export function buildAnalyticsJson(summary: AnalyticsReport): string {
   return JSON.stringify({
     format: "temperans-analytics-summary",
-    schemaVersion: 1,
+    schemaVersion: 2,
     generatedAt: new Date().toISOString(),
-    period: { year: summary.year, through: summary.asOfDate, timezone: summary.timezone },
-    habits: exportRows(summary)
+    period: periodMetadata(summary),
+    category: summary.category,
+    habits: summary.habits.map(entry => exportRow(entry, summary))
   }, null, 2);
 }
 
-function csvCell(value: string | number | null | undefined): string {
-  const text = value === null || value === undefined ? "" : String(value);
+function csvCell(value: ExportRow[string]): string {
+  const text = value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
   return `"${text.replace(/"/g, '""')}"`;
 }
 
-export function buildAnalyticsCsv(summary: AnalyticsSummaryData): string {
-  const rows = exportRows(summary);
-  const columns = [
-    "habitId", "habitName", "type", "cadence", "unit", "totalVolume", "activeDays", "eligibleDays",
-    "completedDays", "partialDays", "missedDays", "consistencyPercent", "averageActiveDay",
-    "averageCadencePeriod", "currentStreak", "bestStreak", "peakValue", "peakDate"
-  ] as const;
+export function buildAnalyticsCsv(summary: AnalyticsReport): string {
+  const rows = summary.habits.map(entry => exportRow(entry, summary));
+  const columns = new Set(["habitId", "habitName"]);
+  for (const row of rows) {
+    for (const key of Object.keys(row)) if (row[key] != null) columns.add(key);
+  }
+  const headers = [...columns];
   return [
-    columns.join(","),
-    ...rows.map((row) => columns.map((column) => csvCell(row[column])).join(","))
+    headers.join(","),
+    ...rows.map(row => headers.map(column => csvCell(row[column])).join(","))
   ].join("\r\n");
 }
 
 export async function saveAnalyticsExport(
   app: App,
   store: HabitStore,
-  summary: AnalyticsSummaryData,
+  summary: AnalyticsReport,
   format: AnalyticsExportFormat
 ): Promise<string> {
   const exportFolder = normalizePath(`${store.folderPath}/Analytics Exports`);
@@ -71,15 +121,17 @@ export async function saveAnalyticsExport(
   }
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const path = normalizePath(`${exportFolder}/Temperans-Analytics-${summary.year}-${timestamp}.${format}`);
+  const name = `Temperans-Analytics-${summary.period.kind}-${summary.period.current.start}-${timestamp}`;
+  const path = normalizePath(`${exportFolder}/${name}.${format}`);
   const content = format === "json" ? buildAnalyticsJson(summary) : buildAnalyticsCsv(summary);
   await app.vault.create(path, content);
   if (format === "csv") {
-    const metadataPath = normalizePath(`${exportFolder}/Temperans-Analytics-${summary.year}-${timestamp}.metadata.json`);
+    const metadataPath = normalizePath(`${exportFolder}/${name}.metadata.json`);
     const metadata = {
       format: "temperans-analytics-csv-metadata",
-      schemaVersion: 1,
-      period: { year: summary.year, through: summary.asOfDate, timezone: summary.timezone },
+      schemaVersion: 2,
+      period: periodMetadata(summary),
+      category: summary.category,
       dataFile: path.slice(path.lastIndexOf("/") + 1)
     };
     await app.vault.create(metadataPath, JSON.stringify(metadata, null, 2));
