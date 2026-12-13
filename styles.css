@@ -269,6 +269,7 @@ button.temperans-year {
 }
 
 .temperans-stat-value {
+  overflow-wrap: anywhere;
   font-size: 1.35rem;
   font-weight: var(--font-bold);
   line-height: 1.2;
@@ -2132,6 +2133,30 @@ button.temperans-stepper-dot {
   gap: 0.4rem;
   flex-wrap: wrap;
   margin: 0.25rem 0 0.5rem;
+}
+
+.temperans-tracker-response {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-block: .5rem;
+}
+
+.temperans-tracker-response button {
+  flex: 1 0 auto;
+  min-height: 2.5rem;
+  border-radius: var(--radius-m);
+}
+
+.temperans-tracker-response button[aria-pressed="true"] {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--font-bold);
+}
+
+.temperans-tracker-response button:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
 }
 
 .temperans-quick-pill,

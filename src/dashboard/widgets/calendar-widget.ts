@@ -1,8 +1,8 @@
 import { setIcon } from "obsidian";
 import { daysInMonth, formatDate, monthLongName, monthShortName, weekdayIndexMonday } from "../../date";
-import { calculateGoalProgress, earliestEffectiveDate, evaluatePeriodGoal } from "../../evaluation";
+import { calculateGoalProgress, earliestEffectiveDate, evaluatePeriodRange } from "../../evaluation";
 import { categoryDayScore, DashboardCategory, selectedCategory } from "../filter";
-import { cadenceLabel, formatValue, targetLabel } from "../format";
+import { cadenceLabel, calendarModeFor, formatValue, targetLabel } from "../format";
 import { DashboardWidget, WidgetContext } from "../types";
 import { HabitDefinition, HabitEvaluation, PeriodEvaluation } from "../../types";
 import { isBooleanUnit } from "../../habit-options";
@@ -22,12 +22,18 @@ function scoreForHabit(item: HabitEvaluation): number {
 interface CalendarSelection {
   habit?: HabitDefinition;
   category?: DashboardCategory;
+  periods?: Map<string, PeriodEvaluation>;
 }
 
-function calendarSelection(ctx: WidgetContext): CalendarSelection {
+function calendarSelection(ctx: WidgetContext, month: boolean): CalendarSelection {
   const category = selectedCategory(ctx.settings.habits, ctx.habitFilter);
-  return category || ctx.habitFilter === "overall" ? { category }
-    : { habit: ctx.settings.habits.find(habit => habit.id === ctx.habitFilter) };
+  if (category || ctx.habitFilter === "overall") return { category };
+  const habit = ctx.settings.habits.find(habit => habit.id === ctx.habitFilter);
+  if (!habit || habit.cadence === "daily" || habit.type === "tracker") return { habit };
+  const dates = month ? daysInMonth(ctx.year, ctx.month) : ctx.dates;
+  const end = dates.at(-1);
+  if (!end) return { habit };
+  return { habit, periods: evaluatePeriodRange(habit, dates[0], end < ctx.today ? end : ctx.today, ctx.logs) };
 }
 
 function buildCellTooltip(
@@ -87,7 +93,8 @@ export class CalendarWidget implements DashboardWidget {
     container.empty();
     container.addClass("temperans-calendar-section");
 
-    const selection = calendarSelection(ctx);
+    const isMonthView = calendarModeFor(ctx.isCompact, config?.mode) === "month";
+    const selection = calendarSelection(ctx, isMonthView);
     const { habit: selectedHabit, category } = selection;
     container.setAttribute("data-calendar-filter", ctx.habitFilter);
 
@@ -120,8 +127,6 @@ export class CalendarWidget implements DashboardWidget {
 
     ctx.dayButtons.clear();
 
-    const mode = config?.mode === "year" ? "year" : config?.mode === "month" ? "month" : "auto";
-    const isMonthView = mode === "month" || (mode === "auto" && ctx.isCompact);
     const hasDailyGoals = !category || category.habits.some(habit =>
       habit.cadence === "daily" && habit.type !== "tracker" && habit.targetHistory.some(target =>
         habit.type === "avoidance" || isBooleanUnit(habit.unit) || target.min !== undefined || target.max !== undefined));
@@ -139,6 +144,13 @@ export class CalendarWidget implements DashboardWidget {
     }
     if (hasDailyGoals && config?.showLegend !== false) {
       const legend = container.createDiv({ cls: "temperans-legend" });
+      if (selectedHabit?.type === "tracker") {
+        legend.createSpan({ cls: "temperans-legend-cell intensity-0" });
+        legend.createSpan({ text: "Not logged" });
+        legend.createSpan({ cls: "temperans-legend-cell intensity-4" });
+        legend.createSpan({ text: "Logged" });
+        return;
+      }
       legend.createSpan({ text: "Less" });
       for (let value = 0; value <= 4; value += 1) legend.createSpan({ cls: `temperans-legend-cell intensity-${value}` });
       legend.createSpan({ text: "More" });
@@ -150,9 +162,8 @@ export class CalendarWidget implements DashboardWidget {
       this.render(container, ctx, config);
       return;
     }
-    const selection = calendarSelection(ctx);
-    const mode = config?.mode === "year" ? "year" : config?.mode === "month" ? "month" : "auto";
-    const isMonthView = mode === "month" || (mode === "auto" && ctx.isCompact);
+    const isMonthView = calendarModeFor(ctx.isCompact, config?.mode) === "month";
+    const selection = calendarSelection(ctx, isMonthView);
 
     if (isMonthView) {
       const summary = container.querySelector<HTMLElement>(".temperans-month-summary");
@@ -199,7 +210,7 @@ export class CalendarWidget implements DashboardWidget {
     this.bindDayKeyboard(grid, ctx.dates.filter((date) => date <= ctx.today), { leftRight: 7, upDown: 1 }, ctx);
   }
 
-  private getMonthSummaryText(ctx: WidgetContext, { habit: selectedHabit, category }: CalendarSelection): string {
+  private getMonthSummaryText(ctx: WidgetContext, { habit: selectedHabit, category, periods }: CalendarSelection): string {
     const monthDates = daysInMonth(ctx.year, ctx.month);
     const monthName = monthLongName(ctx.month);
     if (selectedHabit?.type === "tracker") {
@@ -216,11 +227,12 @@ export class CalendarWidget implements DashboardWidget {
         if (category) return categoryDayScore(evaluation, category).score;
         if (selectedHabit) {
           if (selectedHabit.cadence !== "daily") {
-            return evaluatePeriodGoal(selectedHabit, date, ctx.logs).progress;
+            const period = periods?.get(date);
+            return period && period.status !== "not-applicable" ? Math.min(1, period.progress) : undefined;
           }
           const item = evaluation.habits.find((h) => h.habit.id === selectedHabit.id);
           if (!item || item.status === "not-applicable") return undefined;
-          return scoreForHabit(item);
+          return item.status === "complete" ? 1 : 0;
         }
         return evaluation.score;
       })
@@ -231,7 +243,7 @@ export class CalendarWidget implements DashboardWidget {
     }
 
     const monthAverage = monthScores.reduce((sum, score) => sum + score, 0) / monthScores.length;
-    const consistencyLabel = selectedHabit ? "consistency" : "daily consistency";
+    const consistencyLabel = periods ? "average goal progress" : selectedHabit ? "consistency" : "daily consistency";
     return `${monthName}: ${Math.round(monthAverage * 100)}% ${consistencyLabel} across ${monthScores.length} active day${monthScores.length === 1 ? "" : "s"}.`;
   }
 
@@ -262,7 +274,7 @@ export class CalendarWidget implements DashboardWidget {
     return cell;
   }
 
-  private updateDayCell(cell: HTMLButtonElement, date: string, ctx: WidgetContext, { habit, category }: CalendarSelection): void {
+  private updateDayCell(cell: HTMLButtonElement, date: string, ctx: WidgetContext, { habit, category, periods }: CalendarSelection): void {
     const isFuture = date > ctx.today;
     const evaluation = ctx.evaluations.get(date);
     let score: number | null;
@@ -282,14 +294,16 @@ export class CalendarWidget implements DashboardWidget {
         : `${formatDate(date)} — Not logged`;
     } else {
       const item = habit && evaluation?.habits.find(item => item.habit.id === habit.id);
-      const period = !isFuture && habit && habit.cadence !== "daily" ? evaluatePeriodGoal(habit, date, ctx.logs) : undefined;
-      score = isFuture ? null : period ? period.progress
-        : item && (item.status !== "not-applicable" || item.value > 0) ? scoreForHabit(item) : evaluation?.score ?? null;
-      tooltip = buildCellTooltip(date, isFuture, habit, item, period, evaluation?.score ?? null);
+      const period = periods?.get(date);
+      score = isFuture ? null : !habit ? evaluation?.score ?? null
+        : period ? period.status === "not-applicable" ? null : period.progress
+        : item && (item.status !== "not-applicable" || item.value > 0) ? scoreForHabit(item) : null;
+      tooltip = habit && !isFuture && score === null ? `${formatDate(date)} — No active goal`
+        : buildCellTooltip(date, isFuture, habit, item, period, evaluation?.score ?? null);
     }
     const selected = date === ctx.selectedDate;
     const isToday = date === ctx.today;
-    const noGoals = category && !isFuture && score === null;
+    const noGoals = (category || (habit && habit.type !== "tracker")) && !isFuture && score === null;
     cell.className = `temperans-day intensity-${intensity(score)}${noGoals ? " is-ineligible" : ""}${isFuture ? " is-future" : ""}${selected ? " is-selected" : ""}${isToday ? " is-today" : ""}`;
     cell.setAttribute("aria-label", tooltip);
     cell.setAttribute("aria-pressed", selected ? "true" : "false");

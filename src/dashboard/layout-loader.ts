@@ -4,6 +4,7 @@ import { DashboardLayoutConfig, DashboardWidgetConfig } from "./types";
 import { DEFAULT_STATE } from "../default-state";
 
 export const DASHBOARD_FILE = "Dashboard.md";
+export const DEFAULT_GOAL_CARDS = ["consistency", "total-volume", "active-average", "peak-day", "current-streak", "best-streak"] as const;
 
 export const DEFAULT_WIDGET_CONFIGS: DashboardWidgetConfig[] = [
   { widget: "header" },
@@ -97,6 +98,8 @@ Displays key consistency, volume, streak, and performance metric cards for the a
   - \`peak-day\`: Single highest volume day and date recorded.
   - \`current-streak\`: Current active consecutive daily streak.
   - \`best-streak\`: Longest streak achieved during the year.
+  - \`latest\`, \`range\`, \`median\`, \`within-target\`: Numeric tracker readings and reference comparisons.
+  - \`yes\`, \`no\`: Response counts for Boolean trackers.
 
 \`\`\`yaml
   - widget: stats
@@ -264,12 +267,7 @@ layout:
     showPeriodNav: true
   - widget: stats
     cards:
-      - consistency
-      - total-volume
-      - active-average
-      - peak-day
-      - current-streak
-      - best-streak
+${DEFAULT_GOAL_CARDS.map(key => `      - ${key}`).join("\n")}
   - widget: calendar
     showLegend: true
     mode: auto

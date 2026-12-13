@@ -10,7 +10,7 @@ import { normalizeHabitCategory } from "./habit-category";
 import { parseReferenceFields, referenceFields, renderReferenceFields } from "./tracker-reference";
 import { calculateGoalProgress, targetForDate, typingDurationSeconds, valueForHabit } from "./evaluation";
 import { cadenceLabel, formatValue, targetLabel } from "./dashboard/format";
-import { DailyLog, HabitCadence, HabitDefinition, HabitId, HabitSession, HabitType, ImportedTypingResult, QuickEntryConfig } from "./types";
+import { DailyLog, HabitCadence, HabitDefinition, HabitId, HabitSession, HabitType, ImportedTypingResult, QuickEntryConfig, TargetVersion } from "./types";
 
 function getHabitIcon(habit: HabitDefinition): string {
   const id = habit.id.toLowerCase();
@@ -321,8 +321,7 @@ export class HabitLogModal extends Modal {
     finally { controls.forEach((control, index) => { control.disabled = disabled[index]; }); this.closing = false; }
   }
 
-  private renderHeroHeader(container: HTMLElement, habit: HabitDefinition, reading: number | null): void {
-    const currentValue = reading ?? 0;
+  private renderHeroHeader(container: HTMLElement, habit: HabitDefinition, reading: number | null): (value: number | null) => void {
     const heroHeader = container.createDiv({ cls: "temperans-hero-card-header" });
 
     const titleGroup = heroHeader.createDiv({ cls: "temperans-hero-card-title-group" });
@@ -341,7 +340,14 @@ export class HabitLogModal extends Modal {
     });
 
     const statusBadge = heroHeader.createSpan({ cls: "temperans-hero-card-badge" });
+    const update = (value: number | null) => this.updateBadge(statusBadge, habit, target, value);
+    update(reading);
+    return update;
+  }
 
+  private updateBadge(statusBadge: HTMLElement, habit: HabitDefinition, target: TargetVersion | undefined, reading: number | null): void {
+    const currentValue = reading ?? 0;
+    statusBadge.className = "temperans-hero-card-badge";
     if (habit.type === "avoidance") {
       const maxLimit = isBooleanUnit(habit.unit) ? 0 : target?.max ?? 0;
       if (currentValue <= maxLimit) {
@@ -412,42 +418,13 @@ export class HabitLogModal extends Modal {
 
       const progress = textGroup.createDiv({ cls: "temperans-collapsed-logger-progress" });
       const actual = habit.type === "tracker" && this.logData.metrics[habit.id] === undefined ? "—"
-        : habit.id === "typing" && !isBooleanUnit(habit.unit)
+        : habit.type !== "tracker" && habit.id === "typing" && !isBooleanUnit(habit.unit)
         ? formatTypingDuration(Math.round(typingDurationSeconds(this.logData)))
         : formatValue(val, habit.unit, habit);
       progress.createSpan({ cls: "temperans-detail-value", text: isBooleanUnit(habit.unit) ? actual : `${actual} / ${targetLabel(target, habit)}` });
 
       const badge = row.createSpan({ cls: "temperans-hero-card-badge" });
-      if (habit.type === "avoidance") {
-        const maxLimit = isBooleanUnit(habit.unit) ? 0 : target?.max ?? 0;
-        if (val <= maxLimit) {
-          badge.addClass("is-success");
-          badge.setText("✓ Clean Day");
-        } else {
-          badge.addClass("is-error");
-          badge.setText(`⚠ Slipped (+${val - maxLimit})`);
-        }
-      } else if (habit.type === "tracker") {
-        if (this.logData.metrics[habit.id] !== undefined) {
-          badge.addClass("is-success");
-          badge.setText("✓ Logged");
-        } else {
-          badge.addClass("is-idle");
-          badge.setText("Not logged");
-        }
-      } else {
-        const goal = calculateGoalProgress(val, target, habit);
-        if (goal.progress >= 1.0) {
-          badge.addClass("is-success");
-          badge.setText("✓ Goal Met");
-        } else if (goal.progress > 0) {
-          badge.addClass("is-progress");
-          badge.setText(`${Math.round(goal.progress * 100)}% Done`);
-        } else {
-          badge.addClass("is-idle");
-          badge.setText("Pending");
-        }
-      }
+      this.updateBadge(badge, habit, target, habit.type === "tracker" ? this.logData.metrics[habit.id] ?? null : val);
     }
 
     card.onclick = (e) => {
@@ -590,26 +567,42 @@ export class HabitLogModal extends Modal {
   private renderBoolean(container: HTMLElement, habit: HabitDefinition): void {
     const draft = this.metricDrafts.get(habit.id)!;
     const heroCard = container.createDiv({ cls: "temperans-hero-card" });
-    const header = heroCard.createDiv();
-    this.renderHeroHeader(header, habit, draft.amount === "" ? null : Number(draft.amount));
-    const label = habit.type === "avoidance" ? "Occurred" : habit.type === "tracker" ? "Yes" : "Done";
+    const current = () => draft.amount === "" ? null : Number(draft.amount) > 0;
+    const updateBadge = this.renderHeroHeader(heroCard, habit, draft.amount === "" ? null : Number(draft.amount));
+    const select = (value: boolean | null) => {
+      if (current() === value) return;
+      const reading = value === null ? null : Number(value);
+      draft.amount = reading === null ? "" : String(reading);
+      draft.dirty = true;
+      this.queueMetric(habit.id, draft, value);
+      updateBadge(reading);
+    };
 
-    new Setting(heroCard).setName(label).addToggle(toggle => toggle
-      .setValue(Number(draft.amount) > 0)
-      .onChange(completed => {
-        draft.amount = completed ? "1" : "0";
-        draft.dirty = true;
-        this.queueMetric(habit.id, draft, completed);
-        header.empty();
-        this.renderHeroHeader(header, habit, completed ? 1 : 0);
-      }));
+    if (habit.type === "tracker") {
+      const group = heroCard.createDiv({ cls: "temperans-tracker-response", attr: { role: "group", "aria-label": habit.name } });
+      const yes = group.createEl("button", { text: "Yes", attr: { type: "button" } });
+      const no = group.createEl("button", { text: "No", attr: { type: "button" } });
+      const clear = group.createEl("button", { text: "Clear", attr: { type: "button" } });
+      const refresh = () => {
+        yes.setAttribute("aria-pressed", String(current() === true));
+        no.setAttribute("aria-pressed", String(current() === false));
+        clear.disabled = current() === null;
+      };
+      yes.onclick = () => { select(true); refresh(); };
+      no.onclick = () => { select(false); refresh(); };
+      clear.onclick = () => { select(null); refresh(); };
+      refresh();
+    } else {
+      new Setting(heroCard).setName(habit.type === "avoidance" ? "Occurred" : "Done").addToggle(toggle => toggle
+        .setValue(current() === true).onChange(select));
+    }
 
     new Setting(heroCard).setName(habit.logging?.remark?.label ?? "Note")
       .setDesc(habit.logging?.remark?.description ?? "Optional.")
       .addText(input => input.setValue(draft.note).onChange(note => {
         draft.note = note;
         draft.dirty = true;
-        this.queueMetric(habit.id, draft, draft.amount === "" ? null : Number(draft.amount) > 0, false);
+        this.queueMetric(habit.id, draft, current(), false);
       }));
     this.renderEndpointSyncRow(heroCard, habit);
   }
@@ -619,7 +612,7 @@ export class HabitLogModal extends Modal {
     const currentValue = parseHabitAmount(draft.amount, habit);
 
     const heroCard = container.createDiv({ cls: "temperans-hero-card" });
-    this.renderHeroHeader(heroCard, habit, currentValue);
+    const updateBadge = this.renderHeroHeader(heroCard, habit, currentValue);
 
     const isAvoidance = habit.type === "avoidance";
     const isTracker = habit.type === "tracker";
@@ -646,6 +639,7 @@ export class HabitLogModal extends Modal {
           const num = parseHabitAmount(value, habit);
           if (num !== null || !value.trim()) {
             this.queueMetric(habit.id, draft, num);
+            updateBadge(num);
           }
         });
         input.inputEl.type = isTimeUnit(habit.unit) ? "text" : "number";
@@ -712,7 +706,7 @@ export class HabitLogModal extends Modal {
     const currentMinutes = parseSleepDuration(draft.duration);
 
     const heroCard = container.createDiv({ cls: "temperans-hero-card" });
-    this.renderHeroHeader(heroCard, habit, currentMinutes);
+    const updateBadge = this.renderHeroHeader(heroCard, habit, currentMinutes);
 
     new Setting(heroCard)
       .setName(habit.logging?.amount?.label ?? "Duration")
@@ -725,6 +719,7 @@ export class HabitLogModal extends Modal {
           const mins = parseSleepDuration(value);
           if (mins !== null || !value.trim()) {
             this.queueMetric(habit.id, draft, mins);
+            updateBadge(mins);
           }
         });
         input.inputEl.inputMode = "text";

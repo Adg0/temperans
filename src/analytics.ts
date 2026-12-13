@@ -1,6 +1,8 @@
 import { addDays } from "./date";
 import { earliestEffectiveDate, evaluatePeriodGoal, evaluationStatus, periodBounds, targetForDate, valueForHabit } from "./evaluation";
 import { DailyLog, HabitDefinition } from "./types";
+import { isBooleanUnit } from "./habit-options";
+import { Measurements, type MeasurementStats } from "./measurements";
 
 export interface HabitAnalytics {
   habit: HabitDefinition;
@@ -25,6 +27,7 @@ export interface HabitAnalytics {
   activePeriodCompleted?: boolean;
   periodAverage?: number;
   bestPeriodValue?: number;
+  measurement?: MeasurementStats;
 }
 
 export function calculateHabitAnalytics(
@@ -33,7 +36,13 @@ export function calculateHabitAnalytics(
   logs: Map<string, DailyLog>,
   today: string
 ): HabitAnalytics {
-  const effectiveStart = earliestEffectiveDate(habit);
+  const tracker = habit.type === "tracker";
+  const readings = tracker && !isBooleanUnit(habit.unit) ? new Measurements() : undefined;
+  const firstTarget = earliestEffectiveDate(habit);
+  // Trackers may have readings that predate their first optional reference.
+  const effectiveStart = tracker && firstTarget
+    ? dates.find(d => d < firstTarget && d <= today && logs.get(d)?.metrics[habit.id] !== undefined) ?? firstTarget
+    : firstTarget;
   const eligibleDates = dates.filter((d) => d <= today && (!effectiveStart || d >= effectiveStart));
   const totalDays = eligibleDates.length;
 
@@ -51,37 +60,20 @@ export function calculateHabitAnalytics(
     const log = logs.get(date);
     const value = log ? valueForHabit(log, habit) : 0;
     const target = targetForDate(habit, date);
-    const complete = habit.type === "tracker" ? value > 0 : evaluationStatus(value, target, habit) === "complete";
+    const complete = tracker ? log?.metrics[habit.id] !== undefined : evaluationStatus(value, target, habit) === "complete";
 
     dayComplete.set(date, complete);
 
-    if (value > 0) activeDays += 1;
-    if (habit.type === "avoidance") {
-      if (complete) {
-        completedDays += 1;
-      } else {
-        missedDays += 1;
-      }
-    } else if (habit.type === "tracker") {
-      if (value > 0) {
-        completedDays += 1;
-      }
-    } else {
-      if (complete) {
-        completedDays += 1;
-      } else if (value > 0) {
-        partialDays += 1;
-      } else {
-        missedDays += 1;
-      }
-    }
+    if (tracker && !complete) continue;
+    if (tracker || value > 0) activeDays++;
+    if (complete) completedDays++;
+    else if (habit.type !== "avoidance" && value > 0) partialDays++;
+    else missedDays++;
+    readings?.add(value, target);
 
     totalVolume += value;
 
-    if (value > peakValue) {
-      peakValue = value;
-      peakDate = date;
-    } else if (peakDate === null && value > 0) {
+    if (value > peakValue || (tracker && peakDate === null)) {
       peakValue = value;
       peakDate = date;
     }
@@ -103,7 +95,7 @@ export function calculateHabitAnalytics(
   const todayComplete = dayComplete.get(today) === true;
   const through = eligibleDates.at(-1) ?? today;
   // A slip already recorded today breaks a clean streak immediately.
-  let cursor = habit.type === "avoidance" ? through : todayComplete ? today : addDays(today, -1);
+  let cursor = habit.type === "avoidance" || through < today ? through : todayComplete ? today : addDays(today, -1);
   let currentStreak = 0;
   while (cursor >= (eligibleDates[0] ?? today)) {
     if (dayComplete.get(cursor)) {
@@ -135,8 +127,10 @@ export function calculateHabitAnalytics(
     bestStreak
   };
 
+  if (readings) result.measurement = readings.summary();
+
   // Evaluate each period once, at its latest eligible date.
-  if (habit.cadence !== "daily" && eligibleDates.length > 0) {
+  if (!tracker && habit.cadence !== "daily" && eligibleDates.length > 0) {
     const periods = new Map<string, string>();
     for (const date of eligibleDates) periods.set(periodBounds(date, habit.cadence).startDate, date);
 

@@ -6,7 +6,7 @@ import { renderAnalyticsShareActions } from "./analytics-share";
 import type { HabitStore } from "./data";
 import { addDays } from "./date";
 import { categoryFilterValue } from "./dashboard/filter";
-import { cadenceLabel, formatTotalVolume, formatValue, targetLabel } from "./dashboard/format";
+import { cadenceLabel, formatRange, formatTotalVolume, formatValue, targetLabel } from "./dashboard/format";
 import { groupByHabitCategory } from "./habit-category";
 import { isBooleanUnit } from "./habit-options";
 import type { HabitDefinition, TargetVersion } from "./types";
@@ -275,18 +275,6 @@ function referenceLabel(target: TargetVersion, habit: HabitDefinition): string {
   if (target.min !== undefined) return `At least ${formatValue(target.min, habit.unit, habit)}`;
   if (target.max !== undefined) return `Up to ${formatValue(target.max, habit.unit, habit)}`;
   return "No reference target";
-}
-
-function formatRange(min: number, max: number, habit: HabitDefinition): string {
-  const low = formatValue(min, habit.unit, habit);
-  if (min === max) return low;
-  const high = formatValue(max, habit.unit, habit);
-  const firstSpace = low.indexOf(" ");
-  const suffix = low.slice(firstSpace);
-  if (firstSpace > 0 && !/\d/.test(suffix) && high.slice(high.indexOf(" ")) === suffix) {
-    return `${low.slice(0, firstSpace)}–${high}`;
-  }
-  return `${low} – ${high}`;
 }
 
 function detailRows(parent: HTMLElement, title: string): HTMLElement {

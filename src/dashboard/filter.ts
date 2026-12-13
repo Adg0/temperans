@@ -1,5 +1,26 @@
 import { groupByHabitCategory, normalizeHabitCategory } from "../habit-category";
 import type { DayEvaluation, HabitDefinition } from "../types";
+import type { WidgetContext } from "./types";
+
+type DashboardScope = Pick<WidgetContext, "settings" | "habitFilter" | "habitFilters">;
+
+export function dashboardHabitIds(ctx: DashboardScope): ReadonlySet<string> | undefined {
+  const category = selectedCategory(ctx.settings.habits, ctx.habitFilter);
+  if (category) return category.habitIds;
+  if (ctx.habitFilters?.length) return new Set(ctx.habitFilters);
+  return ctx.habitFilter === "overall" ? undefined : new Set([ctx.habitFilter]);
+}
+
+export function dashboardHabits(ctx: DashboardScope): HabitDefinition[] {
+  const ids = dashboardHabitIds(ctx);
+  return ctx.settings.habits.filter(h => h.enabled && (!ids || ids.has(h.id)));
+}
+
+export function periodicGoals(ctx: DashboardScope, config?: Record<string, unknown>): HabitDefinition[] {
+  const cadences = Array.isArray(config?.cadences)
+    ? new Set(config.cadences.map(c => String(c).toLowerCase().trim())) : undefined;
+  return dashboardHabits(ctx).filter(h => h.type !== "tracker" && h.cadence !== "daily" && (!cadences || cadences.has(h.cadence)));
+}
 
 export interface DashboardCategory {
   label: string;

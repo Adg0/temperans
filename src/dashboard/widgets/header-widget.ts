@@ -1,7 +1,7 @@
 import { groupByHabitCategory } from "../../habit-category";
 import { refreshInBackground } from "../background-refresh";
 import { calendarModeFor } from "../format";
-import { categoryFilterValue, selectedCategory } from "../filter";
+import { categoryFilterValue, dashboardHabits } from "../filter";
 import { setIcon } from "obsidian";
 import { formatMonthYear, yearOf } from "../../date";
 import { createTemperansDropdown } from "../../dropdown";
@@ -44,7 +44,7 @@ export class HeaderWidget implements DashboardWidget {
         ctx.app,
         ctx.host.store,
         ctx.today,
-        selectedCategory(ctx.settings.habits, ctx.habitFilter)?.habits ?? ctx.settings.habits.filter((h) => h.enabled),
+        dashboardHabits(ctx),
         undefined,
         async () => refreshInBackground(ctx),
         async (habitId) => {

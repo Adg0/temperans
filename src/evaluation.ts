@@ -11,10 +11,11 @@ export function earliestEffectiveDate(habit: HabitDefinition): string | undefine
 }
 
 export function targetForDate(habit: HabitDefinition, date: string): TargetVersion | undefined {
-  return [...habit.targetHistory]
-    .filter((target) => target.effectiveDate <= date)
-    .sort((left, right) => left.effectiveDate.localeCompare(right.effectiveDate))
-    .at(-1);
+  let latest: TargetVersion | undefined;
+  for (const target of habit.targetHistory) {
+    if (target.effectiveDate <= date && (!latest || target.effectiveDate >= latest.effectiveDate)) latest = target;
+  }
+  return latest;
 }
 
 export function valueForHabit(log: DailyLog, habit: HabitDefinition): number {
@@ -179,14 +180,39 @@ export function evaluationStatus(value: number, target: TargetVersion | undefine
 }
 
 export function evaluatePeriodGoal(habit: HabitDefinition, date: string, logs: Map<string, DailyLog>): PeriodEvaluation {
-  const { startDate, endDate } = periodBounds(date, habit.cadence);
-  const target = targetForDate(habit, date);
+  const bounds = periodBounds(date, habit.cadence);
   const effectiveStart = habit.type === "avoidance" ? earliestEffectiveDate(habit) : undefined;
   let value = 0;
-  for (let day = effectiveStart && effectiveStart > startDate ? effectiveStart : startDate; day <= date; day = addDays(day, 1)) {
+  for (let day = effectiveStart && effectiveStart > bounds.startDate ? effectiveStart : bounds.startDate; day <= date; day = addDays(day, 1)) {
     const log = logs.get(day);
     if (log) value += valueForHabit(log, habit);
   }
+  return periodResult(habit, date, bounds, value);
+}
+
+/** Carry in the first partial period once, then visit each following date once. */
+export function evaluatePeriodRange(habit: HabitDefinition, start: string, through: string, logs: Map<string, DailyLog>): Map<string, PeriodEvaluation> {
+  const results = new Map<string, PeriodEvaluation>();
+  if (start > through) return results;
+  const first = evaluatePeriodGoal(habit, start, logs);
+  results.set(start, first);
+  const effective = habit.type === "avoidance" ? earliestEffectiveDate(habit) : undefined;
+  let bounds = { startDate: first.startDate, endDate: first.endDate };
+  let value = first.value;
+  for (let date = addDays(start, 1); date <= through; date = addDays(date, 1)) {
+    if (date > bounds.endDate) {
+      bounds = periodBounds(date, habit.cadence);
+      value = 0;
+    }
+    const log = logs.get(date);
+    if (log && (!effective || date >= effective)) value += valueForHabit(log, habit);
+    results.set(date, periodResult(habit, date, bounds, value));
+  }
+  return results;
+}
+
+function periodResult(habit: HabitDefinition, date: string, { startDate, endDate }: { startDate: string; endDate: string }, value: number): PeriodEvaluation {
+  const target = targetForDate(habit, date);
   const status = habit.enabled ? evaluationStatus(value, target, habit) : "not-applicable";
   const { progress } = calculateGoalProgress(value, target, habit);
   return { habit, target, value, status, startDate, endDate, progress };

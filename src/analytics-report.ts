@@ -1,22 +1,14 @@
 import { addDays } from "./date";
 import { earliestEffectiveDate, evaluationStatus, hasTypingData, periodBounds, valueForHabit } from "./evaluation";
 import { isBooleanUnit } from "./habit-options";
+import { Measurements, type MeasurementStats } from "./measurements";
 import type { DailyLog, HabitDefinition, TargetVersion } from "./types";
 
+export type { MeasurementStats } from "./measurements";
 export type ReportKind = "week" | "month" | "year";
 export interface ReportSelection { kind: ReportKind; anchor: string }
 export interface ReportWindow { start: string; end: string; through: string }
 export interface ReportPeriods { kind: ReportKind; today: string; current: ReportWindow; previous: ReportWindow }
-export interface MeasurementStats {
-  min: number | null;
-  max: number | null;
-  median: number | null;
-  latest: number | null;
-  within: number;
-  below: number;
-  above: number;
-  comparable: number;
-}
 
 export interface ReportStats {
   eligibleDays: number;
@@ -96,27 +88,18 @@ function observedValue(log: DailyLog | undefined, habit: HabitDefinition): numbe
   if (!log) return null;
   // A daily measurement can be cleared while its imported session notes survive.
   if (habit.type === "tracker") {
-    const reading = log.metrics[habit.id];
-    if (reading === undefined) return null;
-    return isBooleanUnit(habit.unit) ? Number(reading > 0) : reading;
+    return log.metrics[habit.id] === undefined ? null : valueForHabit(log, habit);
   }
   const sessions = log.sessions?.[habit.id] ?? (habit.id === "reading" ? log.reading : undefined);
   const recorded = log.metrics[habit.id] !== undefined || !!sessions?.length || (habit.id === "typing" && hasTypingData(log));
   return recorded ? valueForHabit(log, habit) : null;
 }
 
-function recordObservation(stats: ReportStats, day: string, value: number, target: TargetVersion | undefined, readings: number[]): void {
+function recordObservation(stats: ReportStats, day: string, value: number, target: TargetVersion | undefined, readings?: Measurements): void {
   stats.loggedDays++;
   if (value > 0) stats.activeDays++;
-  const measure = stats.measurement;
-  if (measure) {
-    readings.push(value);
-    measure.latest = value;
-    if (target?.min === undefined && target?.max === undefined) return;
-    measure.comparable++;
-    if (target.min !== undefined && value < target.min) measure.below++;
-    else if (target.max !== undefined && value > target.max) measure.above++;
-    else measure.within++;
+  if (readings) {
+    readings.add(value, target);
   } else {
     stats.totalVolume += value;
     if (stats.peakValue === null || value > stats.peakValue) {
@@ -142,10 +125,7 @@ function summarizeHabit(habit: HabitDefinition, history: TargetVersion[], window
     averageCadence: null, targetChanges
   };
   if (isCurrent && periods.kind === "week") stats.days = [];
-  const readings: number[] = [];
-  if (numericTracker) {
-    stats.measurement = { min: null, max: null, median: null, latest: null, within: 0, below: 0, above: 0, comparable: 0 };
-  }
+  const readings = numericTracker ? new Measurements() : undefined;
 
   let eligibleStart = later(window.start, history[0]?.effectiveDate ?? window.start);
   // Older trackers may have recorded values before their first reference target was introduced.
@@ -208,13 +188,7 @@ function summarizeHabit(habit: HabitDefinition, history: TargetVersion[], window
     }
   }
 
-  if (readings.length && stats.measurement) {
-    readings.sort((a, b) => a - b);
-    const middle = Math.floor(readings.length / 2);
-    stats.measurement.min = readings[0];
-    stats.measurement.max = readings[readings.length - 1];
-    stats.measurement.median = readings.length % 2 ? readings[middle] : (readings[middle - 1] + readings[middle]) / 2;
-  }
+  if (readings) stats.measurement = readings.summary();
   if (periodic && stats.dueGoals) stats.averageCadence = closedVolume / stats.dueGoals;
   if (stats.activeDays) stats.averageActiveDay = stats.totalVolume / stats.activeDays;
   if (stats.eligibleDays) stats.averageAllDays = stats.totalVolume / stats.eligibleDays;

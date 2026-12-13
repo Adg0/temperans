@@ -23,6 +23,7 @@ Open **Settings → Temperans Habits → Configure habits** to add a habit or ed
 | What you want to know | How to set up the habit |
 | --- | --- |
 | Did I stretch today? | Choose a build habit with the **Boolean (done / not done)** unit. The Done toggle saves immediately. |
+| Did I feel rested today? | Choose a metric tracker with the **Boolean** unit. Select **Yes** or **No** to record an answer. **Clear** removes the answer and keeps your note. |
 | How many pages did I read this week? | Choose **pages**, a weekly cadence, and a minimum target. Enable multi-entry sessions to record individual books or sittings. |
 | Did I stay within my limit? | Choose an avoidance habit and a maximum. Log occurrences as they happen. A blank day counts as zero toward the limit. Choose **Clean Day (0)** if you want to record that day explicitly. |
 | How has my weight changed? | Choose a metric tracker with a unit such as **kg**. Add an optional reference range to see how often your readings fall within it. |
@@ -31,7 +32,9 @@ Set a **Category** to keep related habits together. For example, give both Stret
 
 ## Review your progress
 
-Choose a category in the dashboard picker to see how many of its active daily goals you met each day. Select a date to see which goals contributed, or choose an individual habit for its volume, consistency, and streak. Periodic goals show progress over their own calendar periods.
+Choose a category in the dashboard picker to see how many of its active daily goals you met each day. Select a date to see which goals contributed. **Log today** and the periodic goals list follow your selection.
+
+Select a metric tracker to see your latest reading, observed range, and how often you were within your reference range. Without a reference, the dashboard shows the median. Boolean trackers show counts for **Yes** and **No**. A zero or a **No** counts toward your logging streak. A blank reading or a note alone leaves the calendar cell empty.
 
 Run **Temperans Habits: Open habit analytics summary** to see the current week from Monday through today. Switch to **Month** or **Year** for a longer view, use the arrows to browse earlier periods, or choose a category. Expand a habit in the weekly report to see its daily entries.
 

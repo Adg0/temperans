@@ -22,9 +22,9 @@ const log = (date: string, done: boolean) => parseDailyLog({
   temperans: "habit-log", temperans_schema: 3, date, stretch: { value: done, source: "manual" }
 }, date);
 
-function fixture() {
+function fixture(definition = habit) {
   const f = memoryVault();
-  f.put("Habit Logs/Settings.md", `---\n${stringify({ timezone: "UTC", habits: [habit] })}---\n`);
+  f.put("Habit Logs/Settings.md", `---\n${stringify({ timezone: "UTC", habits: [definition] })}---\n`);
   return { ...f, store: new HabitStore(f.app, "Habit Logs") };
 }
 
@@ -96,6 +96,37 @@ describe("Boolean habit unit", () => {
     root.field("Done").controls[0].change(false);
     await vi.advanceTimersByTimeAsync(801);
     expect((await f.store.getLog(day)).booleanValues?.stretch).toBe(false);
+  });
+
+  it("records No directly, coalesces note edits, and clears a response without deleting its note", async () => {
+    vi.useFakeTimers();
+    const tracker = { ...habit, type: "tracker" as const };
+    const f = fixture(tracker), root = new Element();
+    const save = vi.spyOn(f.store, "recordMetric");
+    Object.assign(root, { ownerDocument: { defaultView: globalThis } });
+    const modal = new HabitLogModal(f.app, f.store, day, [tracker], undefined, undefined, undefined, true);
+    await modal.mountInline(root.element());
+    expect(root.button("Clear").disabled).toBe(true);
+    expect(root.button("No").getAttribute("aria-pressed")).toBe("false");
+    root.button("No").onclick!();
+    expect(root.button("No").getAttribute("aria-pressed")).toBe("true");
+    expect(root.textContent).toContain("✓ Logged");
+    root.field("Note").controls[0].change("Check-in");
+    await vi.advanceTimersByTimeAsync(801);
+    root.button("No").onclick!();
+    await vi.advanceTimersByTimeAsync(801);
+    expect(save).toHaveBeenCalledOnce();
+    expect((await f.store.getLog(day)).booleanValues?.stretch).toBe(false);
+    root.button("Yes").onclick!();
+    await vi.advanceTimersByTimeAsync(801);
+    expect((await f.store.getLog(day)).booleanValues?.stretch).toBe(true);
+    root.button("Clear").onclick!();
+    await vi.advanceTimersByTimeAsync(801);
+    f.store.invalidate();
+    const cleared = await f.store.getLog(day);
+    expect(cleared.metrics.stretch).toBeUndefined();
+    expect(cleared.metricNotes.stretch).toBe("Check-in");
+    expect(root.textContent).toContain("Not logged");
   });
 
   it("shows consistency and streaks without count-style averages in the analytics summary", () => {

@@ -75,6 +75,7 @@ it("preserves note-only tracker days, counts an explicit zero, and removes clear
   expect(saved.metricNotes.weight).toBe("Check-in");
   expect(saved.metrics.weight).toBeUndefined();
   change(root, "Progress amount", "0");
+  expect(root.textContent).toContain("✓ Logged");
   saved = await readSaved();
   expect(saved.metrics.weight).toBe(0);
   expect(evaluateDailyLog(saved, day, { habits: [tracker], timezone: "UTC" }).eligible).toBe(0);

@@ -7,7 +7,7 @@ import { WidgetContext } from "../src/dashboard/types";
 import { Element } from "./helpers/obsidian-ui";
 import { daysInYear } from "../src/date";
 import { emptyDailyLog } from "../src/log-schema";
-import { evaluateDailyLog, evaluatePeriodGoal } from "../src/evaluation";
+import { evaluateDailyLog, evaluatePeriodGoal, evaluatePeriodRange } from "../src/evaluation";
 import { calculateHabitAnalytics } from "../src/analytics";
 import { abortable } from "../src/async";
 import { categoryFilterValue, selectedCategory, validDashboardFilter } from "../src/dashboard/filter";
@@ -67,6 +67,46 @@ it("keeps yearly statistics yearly in month mode", async () => {
   expect(f.store.logsForDates.mock.calls[0][0]).toContain("2024-01-01");
   expect(f.ctx.analytics.get("a")).toEqual(calculateHabitAnalytics(f.ctx.settings.habits[0], f.ctx.dates, new Map([[first.date, first]]), f.ctx.today));
 });
+it("does not ask for unrelated annual histories in filtered dashboards", async () => {
+  const f = fixture(["period-goals", "day-detail"]);
+  const daily = f.ctx.settings.habits[0];
+  f.ctx.settings.habits.push({ ...daily, id: "year", cadence: "annual" },
+    { ...daily, id: "measurement", type: "tracker", cadence: "annual" },
+    { ...daily, id: "week", cadence: "weekly" }, { ...daily, id: "other", cadence: "weekly" });
+  f.ctx.habitFilter = daily.id;
+  await f.renderer.run();
+  expect(f.store.logsForDates.mock.calls.map(([dates]) => dates)).toEqual([[f.ctx.today]]);
+  f.ctx.habitFilter = "measurement";
+  expect(widgetDates("calendar", f.ctx)).toHaveLength(15);
+  expect(widgetDates("period-goals", f.ctx)).toEqual([]);
+  f.ctx.habitFilter = "overall";
+  f.ctx.habitFilters = ["week", "other", "measurement"];
+  expect(widgetDates("period-goals", f.ctx)).toHaveLength(5);
+  expect(widgetDates("day-periods", f.ctx)).toHaveLength(5);
+  expect(widgetDates("period-goals", f.ctx, { cadences: ["annual"] })).toEqual([]);
+});
+
+it.each(["weekly", "monthly", "quarterly", "annual"] as const)("matches individual %s totals across boundaries with one pass", cadence => {
+  const habit = { ...fixture().ctx.settings.habits[0], cadence, type: "avoidance" as const,
+    targetHistory: [{ effectiveDate: "2023-12-29", max: 3 }, { effectiveDate: "2024-01-03", max: 1 }] };
+  const logs = new Map(["2023-12-28", "2023-12-29", "2023-12-31", "2024-01-01", "2024-01-03"].map(date => {
+    const log = emptyDailyLog(date);
+    log.metrics.a = 1;
+    return [date, log];
+  }));
+  const range = evaluatePeriodRange(habit, "2023-12-30", "2024-01-08", logs);
+  expect(range.size).toBe(10);
+  for (const [day, result] of range) expect(result).toEqual(evaluatePeriodGoal(habit, day, logs));
+});
+
+it("looks up each daily log only once for a full year of annual heatmap cells", () => {
+  const { ctx } = fixture();
+  const habit = { ...ctx.settings.habits[0], cadence: "annual" as const };
+  const lookup = vi.spyOn(ctx.logs, "get");
+  expect(evaluatePeriodRange(habit, "2024-01-01", "2024-12-31", ctx.logs).size).toBe(366);
+  expect(lookup).toHaveBeenCalledTimes(366);
+});
+
 it("includes December contributions in January weekly totals", async () => {
   const f = fixture(["day-detail"]);
   f.ctx.selectedDate = f.ctx.today = "2025-01-01"; f.ctx.year = 2025; f.ctx.dates = daysInYear(2025);

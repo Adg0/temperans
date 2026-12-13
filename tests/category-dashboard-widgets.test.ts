@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { evaluateDailyLog } from "../src/evaluation";
+import { calculateHabitAnalytics } from "../src/analytics";
+import { buildAnalyticsReport, reportPeriods } from "../src/analytics-report";
 import { emptyDailyLog } from "../src/log-schema";
 import type { HabitDefinition } from "../src/types";
 import { categoryFilterValue } from "../src/dashboard/filter";
@@ -32,6 +34,77 @@ function fixture() {
   return { dates, logs, evaluations, settings, today: dates[2], year: 2026, month: 3, dayButtons: new Map(), selectedDate: dates[2],
     habitFilter: categoryFilterValue("Fitness") } as WidgetContext;
 }
+
+function trackerFixture(unit: string, readings: (number | null)[]) {
+  const ctx = fixture();
+  ctx.analytics = new Map();
+  ctx.habitFilter = "measure";
+  const habit: HabitDefinition = { id: "measure", name: "Check-in", type: "tracker", unit, cadence: "daily", enabled: true,
+    targetHistory: unit === "boolean" ? [] : [{ effectiveDate: ctx.dates[1], min: 1 }, { effectiveDate: ctx.today, max: 2 }] };
+  ctx.settings.habits.push(habit);
+  ctx.dates.forEach((date, index) => {
+    const log = ctx.logs.get(date)!;
+    if (readings[index] !== null) log.metrics.measure = readings[index];
+    else log.metricNotes.measure = "Just a note";
+    ctx.evaluations.set(date, evaluateDailyLog(log, date, ctx.settings));
+  });
+  return { ctx, habit };
+}
+
+it("uses the dated reference for each reading, including zero and readings before the first reference", async () => {
+  const { ctx, habit } = trackerFixture("kg", [4, 0, 2]);
+  const stats = new Element(), detail = new Element();
+  const summary = calculateHabitAnalytics(habit, ctx.dates, ctx.logs, ctx.today);
+  const period = reportPeriods({ kind: "month", anchor: ctx.today }, ctx.today);
+  expect(summary.measurement).toEqual(buildAnalyticsReport([habit], ctx.logs, period, "UTC").habits[0].current.measurement);
+  expect(summary).toMatchObject({ activeDays: 3, currentStreak: 3, averageActiveDays: 2, measurement: { below: 1, comparable: 2, within: 1 } });
+  const stock = ["consistency", "total-volume", "active-average", "peak-day", "current-streak", "best-streak"];
+  for (const cards of [undefined, stock]) {
+    await new StatsWidget().render(stats.element(), ctx, { cards });
+    expect(stats.children.map(card => card.textContent)).toEqual([
+      "2 kgLatest reading", "0–4 kgObserved range", "1 / 2Within target", "3 / 3Days logged", "3 daysLogging streak", "3 daysBest logging streak"
+    ]);
+  }
+  ctx.selectedDate = ctx.dates[1];
+  new DayDetailWidget().render(detail.element(), ctx);
+  expect(detail.textContent).toContain("Below range");
+  expect(detail.textContent).not.toContain("not-applicable");
+  await new StatsWidget().render(stats.element(), ctx, { cards: ["median", "latest"] });
+  expect(stats.children.map(card => card.textContent)).toEqual(["2 kgMedian", "2 kgLatest reading"]);
+});
+
+it("counts No as logged, keeps a note-only day blank and does not score either as a goal", async () => {
+  const { ctx, habit } = trackerFixture("boolean", [null, 1, 0]);
+  const stats = new Element(), calendar = new Element(), detail = new Element();
+  habit.cadence = "annual";
+  await new StatsWidget().render(stats.element(), ctx);
+  expect(stats.children.map(card => card.textContent)).toEqual([
+    "1Yes", "1No", "67%Logging rate", "2 / 3Days logged", "2 daysLogging streak", "2 daysBest logging streak"
+  ]);
+  new CalendarWidget().render(calendar.element(), ctx, { mode: "month" });
+  expect(calendar.textContent).toContain("2 recorded days");
+  expect(ctx.dayButtons.get(ctx.today)?.getAttribute("aria-label")).toContain("No");
+  expect(ctx.dayButtons.get(ctx.today)?.className).toContain("intensity-4");
+  expect(ctx.dayButtons.get(ctx.dates[0])?.className).toContain("intensity-0");
+  new DayDetailWidget().render(detail.element(), ctx);
+  expect(detail.textContent).toContain("NoLogged");
+  ctx.selectedDate = ctx.dates[0];
+  new DayDetailWidget().render(detail.element(), ctx);
+  expect(detail.textContent).toContain("Not logged");
+  expect(detail.textContent).toContain("Just a note");
+  expect(ctx.evaluations.get(ctx.today)?.habits.at(-1)?.status).toBe("not-applicable");
+});
+
+it("does not use other habits to color an inactive day or count excess volume as extra completed days", () => {
+  const ctx = fixture();
+  ctx.habitFilter = "swim";
+  ctx.logs.get(ctx.today)!.metrics.swim = 5;
+  ctx.evaluations.set(ctx.today, evaluateDailyLog(ctx.logs.get(ctx.today)!, ctx.today, ctx.settings));
+  const calendar = new Element();
+  new CalendarWidget().render(calendar.element(), ctx, { mode: "month" });
+  expect(ctx.dayButtons.get(ctx.dates[1])?.className).toContain("is-ineligible");
+  expect(calendar.textContent).toContain("100% consistency across 1 active day");
+});
 
 it("keeps the category cards, day details and period indicators in agreement", async () => {
   const ctx = fixture();

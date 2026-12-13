@@ -128,6 +128,20 @@ try {
     assert(overflow <= 1, `Logging form horizontal overflow at ${width}x${height}: ${overflow}`);
     if (width === 390) await page.screenshot({ path: path.join(artifacts, 'logging-390x844.png') });
 
+    await page.evaluate(() => window.renderFixture('log', { habit: { type: 'tracker', unit: 'boolean', targetHistory: [] } }));
+    const response = page.getByRole('group', { name: 'Practice', exact: true });
+    const no = response.getByRole('button', { name: 'No', exact: true });
+    const clear = response.getByRole('button', { name: 'Clear' });
+    assert(await clear.isDisabled());
+    await no.press('Space');
+    assert.equal(await no.getAttribute('aria-pressed'), 'true');
+    assert(await response.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Tracker controls overflow');
+    await clear.click();
+    assert.equal(await no.getAttribute('aria-pressed'), 'false');
+    await no.click();
+    await finish.click();
+    await page.waitForFunction(() => window.recordedMetric?.amount === false);
+
     await page.evaluate(() => window.renderFixture('create'));
     assert.equal(await page.getByText('Use H:MM time format', { exact: true }).count(), 0);
     const unit = page.getByRole('button', { name: 'Choose a habit unit', exact: true });

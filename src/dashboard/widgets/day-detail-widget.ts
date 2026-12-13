@@ -1,6 +1,7 @@
 import { groupByHabitCategory } from "../../habit-category";
 import { refreshInBackground } from "../background-refresh";
-import { selectedCategory } from "../filter";
+import { dashboardHabitIds, periodicGoals, selectedCategory } from "../filter";
+import { referencePosition } from "../../measurements";
 import { setIcon } from "obsidian";
 import { formatDate } from "../../date";
 import { evaluatePeriodGoal, typingDurationSeconds, typingTestCount } from "../../evaluation";
@@ -71,13 +72,7 @@ export class DayDetailWidget implements DashboardWidget {
     const log = ctx.logs.get(date) ?? emptyDailyLog(date);
 
     const category = selectedCategory(ctx.settings.habits, ctx.habitFilter);
-    const filterSet = category
-      ? category.habitIds
-      : ctx.habitFilters && ctx.habitFilters.length > 0
-      ? new Set(ctx.habitFilters)
-      : ctx.habitFilter !== "overall"
-      ? new Set([ctx.habitFilter])
-      : undefined;
+    const filterSet = dashboardHabitIds(ctx);
     const targetHabitId = filterSet?.size === 1 ? [...filterSet][0] : undefined;
 
     header.createEl("h3", { text: formatDate(evaluation.date) });
@@ -105,12 +100,7 @@ export class DayDetailWidget implements DashboardWidget {
       (item.habit.cadence === "daily" || item.habit.type === "tracker") &&
       (!filterSet || filterSet.has(item.habit.id))
     );
-    const periodic = ctx.settings.habits.filter((h) =>
-      h.enabled &&
-      h.type !== "tracker" &&
-      h.cadence !== "daily" &&
-      (!filterSet || filterSet.has(h.id))
-    );
+    const periodic = periodicGoals(ctx);
 
     if (!daily.length && !periodic.length) {
       detail.createEl("p", { cls: "temperans-empty-detail", text: "No enabled tasks. Add one from Temperans actions." });
@@ -126,14 +116,19 @@ export class DayDetailWidget implements DashboardWidget {
       row.createSpan({ text: isPeriodic ? `${item.habit.name} (${item.habit.cadence})` : item.habit.name, cls: "temperans-detail-name" });
       const valueSpan = row.createSpan({ cls: "temperans-detail-value" });
       const booleanUnit = isBooleanUnit(item.habit.unit);
-      const actual = item.habit.type === "tracker" && log.metrics[item.habit.id] === undefined
-        ? "—" : !isPeriodic && item.habit.id === "typing" && !booleanUnit ? typingSummary(log) : formatValue(item.value, item.habit.unit, item.habit);
-      valueSpan.createSpan({ text: booleanUnit ? actual : `${actual} / ${targetLabel(item.target, item.habit)}` });
+      const tracker = item.habit.type === "tracker";
+      const missing = tracker && log.metrics[item.habit.id] === undefined;
+      const actual = missing ? "—" : !tracker && !isPeriodic && item.habit.id === "typing" && !booleanUnit
+        ? typingSummary(log) : formatValue(item.value, item.habit.unit, item.habit);
+      const position = tracker && !booleanUnit ? referencePosition(item.value, item.target) : undefined;
+      const status = missing ? "Not logged" : position ? { above: "Above range", below: "Below range", within: "In range" }[position]
+        : tracker ? "Logged" : item.status;
+      valueSpan.createSpan({ text: booleanUnit || (tracker && !position) ? actual : `${actual} / ${targetLabel(item.target, item.habit)}` });
       const source = log.metricSources[item.habit.id];
       if (source && source !== "manual") {
         renderSourceIcon(valueSpan, source, setIcon);
       }
-      row.createSpan({ text: item.status, cls: "temperans-status" });
+      row.createSpan({ text: status, cls: "temperans-status" });
       const note = noteForHabit(log, item.habit.id);
       if (showNotes && note) list.createDiv({ cls: "temperans-detail-note", text: note });
     };

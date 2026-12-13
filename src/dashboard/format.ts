@@ -66,11 +66,24 @@ export function formatStatValue(value: number, unit: string, habit?: HabitDefini
   return `${number}${suffix} ${label}`.trim();
 }
 
+export function formatRange(min: number, max: number, habit: HabitDefinition): string {
+  const low = formatValue(min, habit.unit, habit);
+  if (min === max) return low;
+  const high = formatValue(max, habit.unit, habit);
+  const firstSpace = low.indexOf(" ");
+  const suffix = low.slice(firstSpace);
+  if (firstSpace > 0 && !/\d/.test(suffix) && high.slice(high.indexOf(" ")) === suffix) {
+    return `${low.slice(0, firstSpace)}–${high}`;
+  }
+  return `${low} – ${high}`;
+}
+
 export function targetLabel(target?: { min?: number; max?: number }, habit?: HabitDefinition): string {
+  if (habit?.type === "tracker" && isBooleanUnit(habit.unit)) return "Yes or no";
   if (habit && isBooleanUnit(habit.unit)) return habit.type === "avoidance" ? "No occurrence" : "Done / not done";
   const format = (v: number) => formatValue(v, habit?.unit ?? "count", habit);
   if (habit?.type === "tracker") {
-    if (target?.min !== undefined && target.max !== undefined) return `Reference ${format(target.min)}–${format(target.max)}`;
+    if (target?.min !== undefined && target.max !== undefined) return `Reference ${formatRange(target.min, target.max, habit)}`;
     if (target?.min !== undefined) return `Reference ≥ ${format(target.min)}`;
     if (target?.max !== undefined) return `Reference ≤ ${format(target.max)}`;
     return "Tracking only";

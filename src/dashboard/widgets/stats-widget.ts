@@ -2,7 +2,8 @@ import { yearOf } from "../../date";
 import { calculateHabitAnalytics } from "../../analytics";
 import { bestDailyStreak, calculateDailyStreak } from "../../evaluation";
 import { categoryDayScore, selectedCategory } from "../filter";
-import { cadenceLabel, formatStatValue } from "../format";
+import { cadenceLabel, formatRange, formatStatValue, formatValue } from "../format";
+import { DEFAULT_GOAL_CARDS } from "../layout-loader";
 import { DashboardWidget, WidgetContext } from "../types";
 import { isBooleanUnit } from "../../habit-options";
 
@@ -50,7 +51,7 @@ export class StatsWidget implements DashboardWidget {
       const cadenceUnit = selectedHabit.cadence === "daily" ? "day" : selectedHabit.cadence === "weekly" ? "week"
         : selectedHabit.cadence === "monthly" ? "month" : selectedHabit.cadence === "quarterly" ? "quarter" : "year";
       const isAvoidance = selectedHabit.type === "avoidance";
-      if (selectedHabit.cadence !== "daily") {
+      if (selectedHabit.cadence !== "daily" && selectedHabit.type !== "tracker") {
         const completed = isAvoidance ? analytics.completedElapsedPeriods : analytics.completedPeriods;
         const periods = isAvoidance ? analytics.elapsedPeriods : analytics.totalPeriods;
         availableCards["consistency"] = { label: `${cadenceLabel(selectedHabit.cadence)} consistency`, value: isAvoidance && !periods ? "—" : `${Math.round(analytics.consistencyRate * 100)}%` };
@@ -67,23 +68,34 @@ export class StatsWidget implements DashboardWidget {
 
         availableCards["consistency"] = {
           label: isTracker ? "Logging rate" : isAvoidance ? "Clean rate" : "Habit consistency",
-          value: `${Math.round(analytics.consistencyRate * 100)}%`
+          value: isTracker && !analytics.totalDays ? "—" : `${Math.round(analytics.consistencyRate * 100)}%`
         };
         availableCards["completed-days"] = {
           label: isTracker ? "Days logged" : isAvoidance ? "Clean days" : "Completed days",
           value: isTracker ? `${analytics.activeDays} / ${analytics.totalDays}` : `${analytics.completedDays} / ${analytics.totalDays}`
         };
-        availableCards["partial-days"] = { label: "Partial days", value: String(analytics.partialDays) };
-        availableCards["missed-days"] = {
-          label: isAvoidance ? "Slip days" : "Missed days",
-          value: isTracker ? "0" : String(analytics.missedDays)
-        };
-        availableCards["total-volume"] = {
-          label: isAvoidance ? "Total slips" : isTracker ? "Total tracked" : "Total volume",
-          value: formatStatValue(analytics.totalVolume, selectedHabit.unit, selectedHabit)
-        };
-        availableCards["active-average"] = { label: "Avg / active day", value: formatStatValue(analytics.averageActiveDays, selectedHabit.unit, selectedHabit) };
-        availableCards["peak-day"] = { label: "Single-day peak", value: formatStatValue(analytics.peakValue, selectedHabit.unit, selectedHabit) };
+        if (isTracker && booleanHabit) {
+          availableCards.yes = { label: "Yes", value: String(analytics.totalVolume) };
+          availableCards.no = { label: "No", value: String(analytics.activeDays - analytics.totalVolume) };
+        } else if (isTracker && analytics.measurement) {
+          const { min, max, latest, median, within, comparable } = analytics.measurement;
+          const reading = (value: number | null) => value === null ? "—" : formatValue(value, selectedHabit.unit, selectedHabit);
+          availableCards.latest = { label: "Latest reading", value: reading(latest) };
+          availableCards.range = { label: "Observed range", value: min === null || max === null ? "—" : formatRange(min, max, selectedHabit) };
+          availableCards.median = { label: "Median", value: reading(median) };
+          if (comparable) availableCards["within-target"] = { label: "Within target", value: `${within} / ${comparable}` };
+          availableCards["active-average"] = { label: "Avg / logged day", value: reading(analytics.activeDays ? analytics.averageActiveDays : null) };
+          availableCards["peak-day"] = { label: "Highest reading", value: reading(max) };
+        } else if (!isTracker) {
+          availableCards["partial-days"] = { label: "Partial days", value: String(analytics.partialDays) };
+          availableCards["missed-days"] = { label: isAvoidance ? "Slip days" : "Missed days", value: String(analytics.missedDays) };
+          availableCards["total-volume"] = {
+            label: isAvoidance ? "Total slips" : "Total volume",
+            value: formatStatValue(analytics.totalVolume, selectedHabit.unit, selectedHabit)
+          };
+          availableCards["active-average"] = { label: "Avg / active day", value: formatStatValue(analytics.averageActiveDays, selectedHabit.unit, selectedHabit) };
+          availableCards["peak-day"] = { label: "Single-day peak", value: formatStatValue(analytics.peakValue, selectedHabit.unit, selectedHabit) };
+        }
         availableCards["current-streak"] = {
           label: isTracker ? "Logging streak" : isAvoidance ? "Clean streak" : "Habit current streak",
           value: `${analytics.currentStreak} day${analytics.currentStreak === 1 ? "" : "s"}`
@@ -93,7 +105,7 @@ export class StatsWidget implements DashboardWidget {
           value: `${analytics.bestStreak} day${analytics.bestStreak === 1 ? "" : "s"}`
         };
       }
-      if (booleanHabit || (isAvoidance && selectedHabit.cadence !== "daily")) {
+      if ((booleanHabit && selectedHabit.type !== "tracker") || (isAvoidance && selectedHabit.cadence !== "daily")) {
         availableCards["current-streak"] = { label: isAvoidance ? "Clean streak" : "Current streak", value: `${analytics.currentStreak} ${cadenceUnit}${analytics.currentStreak === 1 ? "" : "s"}` };
         availableCards["best-streak"] = { label: isAvoidance ? "Best clean streak" : "Best streak", value: `${analytics.bestStreak} ${cadenceUnit}${analytics.bestStreak === 1 ? "" : "s"}` };
       }
@@ -127,7 +139,10 @@ export class StatsWidget implements DashboardWidget {
     }
 
     const requested = Array.isArray(config?.cards) ? config.cards : null;
-    if (requested && requested.length > 0) {
+    // Dashboard.md pins goal cards by default. Adapt that list for trackers without rewriting the vault.
+    const stockTrackerLayout = selectedHabit?.type === "tracker" &&
+      requested?.length === DEFAULT_GOAL_CARDS.length && DEFAULT_GOAL_CARDS.every((key, i) => requested[i] === key);
+    if (requested && requested.length > 0 && !stockTrackerLayout) {
       const filtered: Array<{ value: string; label: string }> = [];
       for (const item of requested) {
         const canonicalKey = String(item).toLowerCase().replace(/[_\s]+/g, "-");
@@ -143,6 +158,11 @@ export class StatsWidget implements DashboardWidget {
     }
 
     // Default layout if not specified
+    if (selectedHabit?.type === "tracker") {
+      const metrics = booleanHabit ? ["yes", "no", "consistency"]
+        : ["latest", "range", availableCards["within-target"] ? "within-target" : "median"];
+      return [...metrics, "completed-days", "current-streak", "best-streak"].map(key => availableCards[key]);
+    }
     if (booleanHabit) {
       return [availableCards["consistency"], availableCards["completed-days"], availableCards["current-streak"], availableCards["best-streak"]];
     }

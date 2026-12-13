@@ -4,7 +4,7 @@ import { calculateHabitAnalytics, HabitAnalytics } from "../analytics";
 import { datesFromPeriodStart } from "../evaluation";
 import { daysInMonth } from "../date";
 import { emptyDailyLog } from "../log-schema";
-import { selectedCategory } from "./filter";
+import { periodicGoals } from "./filter";
 import { DashboardWidget, WidgetContext } from "./types";
 
 export interface WidgetEntry {
@@ -19,20 +19,20 @@ const analyticsCache = new WeakMap<object, { revision: number; entries: Map<stri
 export function widgetDates(id: string, ctx: WidgetContext, config?: Record<string, unknown>): string[] {
   if (id === "header") return [];
   if (id === "day-detail" || id === "logger") return ctx.selectedDate ? [ctx.selectedDate] : [];
-  const category = selectedCategory(ctx.settings.habits, ctx.habitFilter);
-  const periodic = (category?.habits ?? ctx.settings.habits).filter(h => h.enabled && h.cadence !== "daily");
-  if (id === "day-periods") return ctx.selectedDate ? periodic.filter(h => category || ctx.habitFilter === "overall" || h.id === ctx.habitFilter)
-    .flatMap(h => datesFromPeriodStart(ctx.selectedDate!, h.cadence)) : [];
-  if (id === "period-goals") {
-    const cadences = Array.isArray(config?.cadences) ? new Set(config.cadences.map(c => String(c).toLowerCase().trim())) : null;
-    return periodic.filter(h => !cadences || cadences.has(h.cadence)).flatMap(h => datesFromPeriodStart(ctx.today, h.cadence));
+  if (id === "day-periods" || id === "period-goals") {
+    const date = id === "day-periods" ? ctx.selectedDate : ctx.today;
+    if (!date) return [];
+    const cadences = new Set(periodicGoals(ctx, config).map(h => h.cadence));
+    return [...new Set([...cadences].flatMap(cadence => datesFromPeriodStart(date, cadence)))];
   }
   const mode = config?.mode === "month" || config?.mode === "year" ? config.mode : ctx.calendarMode ?? (ctx.isCompact ? "month" : "year");
   const dates = (id === "calendar" && mode === "month" ? daysInMonth(ctx.year, ctx.month) : ctx.dates).filter(date => date <= ctx.today);
   const selected = ctx.settings.habits.find(h => h.id === ctx.habitFilter);
   // A week beginning in December contributes to January's period totals.
-  const dependencies = id === "calendar" || id === "stats" ? selected ? [selected] : [] : periodic;
-  return [...new Set([...dates, ...dependencies.filter(h => h.cadence !== "daily").flatMap(h => dates.length ? datesFromPeriodStart(dates[0], h.cadence) : [])])];
+  const dependencies = id === "calendar" || id === "stats" ? selected ? [selected] : [] : periodicGoals(ctx);
+  const carry = dependencies.filter(h => h.type !== "tracker" && h.cadence !== "daily");
+  if (!dates.length || !carry.length) return dates;
+  return [...new Set([...dates, ...carry.flatMap(h => datesFromPeriodStart(dates[0], h.cadence))])];
 }
 
 async function analyticsFor(ctx: WidgetContext, signal: AbortSignal, revision: number): Promise<Map<string, HabitAnalytics>> {
