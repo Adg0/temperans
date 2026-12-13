@@ -23,6 +23,8 @@ export class Notice { constructor(message) { window.lastNotice = message; } }
 export const Platform = { isMobile: false, isMobileApp: false, isDesktopApp: true };
 export class TFile {}
 export const normalizePath = value => value;
+export const arrayBufferToBase64 = data => new Uint8Array(data).toBase64();
+export const base64ToArrayBuffer = value => Uint8Array.fromBase64(value).buffer;
 export const parseYaml = JSON.parse;
 export const stringifyYaml = JSON.stringify;
 export class MarkdownRenderChild { constructor(containerEl) { this.containerEl = containerEl; } }

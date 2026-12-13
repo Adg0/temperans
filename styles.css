@@ -320,7 +320,7 @@ button.temperans-year {
   grid-row: 1;
   display: grid;
   grid-template-columns: repeat(53, minmax(7px, 1fr));
-  column-gap: var(--temperans-heatmap-gap);
+  gap: 0 var(--temperans-heatmap-gap);
   color: var(--text-muted);
   font-size: var(--font-smallest);
   line-height: 1.2;

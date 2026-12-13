@@ -259,6 +259,8 @@ Use **Settings → Temperans Habits → Automated API endpoints** to store crede
 <details>
 <summary>Peer sync scope and security</summary>
 
+Local peer sync uses Obsidian’s Base64 helpers to represent binary data in JSON, including authentication proofs and encrypted messages. Temperans also encodes file contents this way before encrypting them.
+
 Peer sync requires mutual challenge-response authentication and AES-256-GCM encrypted RPC, with session keys derived through PBKDF2 (100,000 iterations) and a fresh session salt. Pairing-key changes and host shutdown revoke sessions; replayed encrypted requests are rejected. Handshakes, request sizes, connection count, and session lifetime are bounded. Update both devices before pairing.
 
 The temporary host listens on local IPv4 interfaces while enabled. Use a trusted network and stop hosting when finished. This implementation has automated protocol coverage but has not undergone an independent cryptographic assessment.

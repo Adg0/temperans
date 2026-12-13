@@ -141,6 +141,8 @@ export class TFile {
 }
 export class TFolder { children: Array<TFile | TFolder> = []; constructor(public path = "") {} }
 export const normalizePath = (path: string) => path;
+export const arrayBufferToBase64 = (data: ArrayBuffer) => Buffer.from(data).toString("base64");
+export const base64ToArrayBuffer = (value: string) => Uint8Array.from(Buffer.from(value, "base64")).buffer;
 // JSON is valid YAML and sufficient for the persistence fixtures in this harness.
 export const parseYaml = JSON.parse;
 export const stringifyYaml = (value: unknown) => JSON.stringify(value) + "\n";

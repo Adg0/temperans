@@ -1,3 +1,5 @@
+import { arrayBufferToBase64, base64ToArrayBuffer } from "obsidian";
+
 export const PEER_SYNC_API_PREFIX = "/temperans-sync/v1";
 export const PEER_SYNC_MAX_FILE_BYTES = 1_000_000;
 
@@ -119,20 +121,21 @@ export function validatePeerWritePayload(value: unknown): PeerSyncWritePayload |
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
-  }
-  return btoa(binary);
+  // Never include neighboring bytes when the caller supplies a view into a larger buffer.
+  const buffer = bytes.buffer instanceof ArrayBuffer && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes.buffer : new Uint8Array(bytes).buffer;
+  return arrayBufferToBase64(buffer);
 }
 
 export function base64ToBytes(value: string): Uint8Array<ArrayBuffer> | null {
+  // Preserve v1 support for unpadded input while rejecting malformed data before decoding.
+  if (typeof value !== "string") return null;
+  const compact = value.replace(/[\t\n\f\r ]/g, "");
+  const remainder = compact.length % 4;
+  if (remainder === 1 || (remainder && compact.endsWith("=")) || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact)) return null;
   try {
-    const binary = atob(value);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-    return bytes;
+    const padded = remainder ? compact.padEnd(compact.length + 4 - remainder, "=") : compact;
+    return new Uint8Array(base64ToArrayBuffer(padded));
   } catch {
     return null;
   }

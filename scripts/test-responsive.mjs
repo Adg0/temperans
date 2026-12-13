@@ -276,6 +276,13 @@ try {
       });
       assert.deepEqual(markers.map(marker => marker.name), ['Tue', 'Thu', 'Sat']);
       for (const marker of markers) assert(Math.abs(marker.offset) < 1, `${marker.name} alignment at ${width}px`);
+      const monthOffsets = await calendar.evaluate(el => {
+        const firstDays = el.querySelectorAll('.temperans-day[data-date$="-01"]');
+        return Array.from(el.querySelectorAll('.temperans-month-labels span'), (label, index) =>
+          label.getBoundingClientRect().left - firstDays[index].getBoundingClientRect().left);
+      });
+      assert.equal(monthOffsets.length, 12);
+      assert(monthOffsets.every(offset => Math.abs(offset) < 1), `Month label alignment at ${width}px`);
     }
     const period = page.locator('.temperans-year');
     const initial = await period.textContent();

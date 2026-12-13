@@ -61,6 +61,19 @@ describe("peer-sync protocol", () => {
     })).toBeNull();
   });
 
+  it("keeps the v1 wire format and encodes only the requested bytes", () => {
+    const bytes = Uint8Array.of(1, 0xfb, 0xff, 2);
+    expect(bytesToBase64(bytes.subarray(1, 3))).toBe("+/8=");
+    expect(base64ToBytes("+/8=")).toEqual(bytes.subarray(1, 3));
+    expect(base64ToBytes("+/8\n")).toEqual(bytes.subarray(1, 3));
+    expect(base64ToBytes("")).toEqual(new Uint8Array());
+    expect(bytesToBase64(new Uint8Array())).toBe("");
+  });
+
+  it.each(["A", "AA=", "AAAA=", "====", "a=a=", "abc!"])("rejects malformed peer data %j", value => {
+    expect(base64ToBytes(value)).toBeNull();
+  });
+
   it("preserves Unicode file contents and digests", async () => {
     const text = "# Habit log — café 🎸";
     const bytes = new TextEncoder().encode(text);
