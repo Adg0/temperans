@@ -372,35 +372,73 @@ try {
   await page.waitForFunction(() => document.querySelector('.temperans-day-detail-panel'));
   console.log('PASS usable header, daily details and logger during blocked history; deferred offscreen embeds');
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => {
+    const keyboard = Object.assign(new EventTarget(), { boundingRect: new DOMRect() });
+    Object.defineProperty(navigator, 'virtualKeyboard', { configurable: true, value: keyboard });
+  });
   await page.evaluate(() => window.renderFixture('log', { habit: { type: 'session', unit: 'minutes', logging: {
     amount: { placeholder: 'Keyboard duration' }, remark: { placeholder: 'Keyboard note' }, quickEntry: false
   } } }));
   await page.getByPlaceholder('Keyboard duration').fill('30');
   const keyboardNote = page.getByPlaceholder('Keyboard note');
-  await keyboardNote.fill('The keyboard must not cover this note.');
   // Simulate an overlay keyboard: layout viewport stays tall while the visible area shrinks.
-  for (const [height, top] of [[440, 0], [300, 80]]) {
-    await page.evaluate(({ height, top }) => {
+  const setVisibleArea = (height, top, scale = 1) =>
+    page.evaluate(({ height, top, scale }) => {
       Object.defineProperty(window.visualViewport, 'height', { configurable: true, value: height });
       Object.defineProperty(window.visualViewport, 'offsetTop', { configurable: true, value: top });
+      Object.defineProperty(window.visualViewport, 'scale', { configurable: true, value: scale });
       window.visualViewport.dispatchEvent(new Event('resize'));
       window.visualViewport.dispatchEvent(new Event('scroll'));
-    }, { height, top });
+    }, { height, top, scale });
+  const restoreVisibleArea = () => page.evaluate(() => {
+    delete window.visualViewport.height;
+    delete window.visualViewport.offsetTop;
+    delete window.visualViewport.scale;
+    window.visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await setVisibleArea(440, 0);
+  await page.waitForSelector('.temperans-log-modal.is-keyboard-open');
+  // Move from amount to note without closing the keyboard, then simulate focus zoom.
+  await keyboardNote.fill('The keyboard must not cover this note.');
+  for (const [height, top, scale] of [[440, 0, 1], [300, 80, 1], [280, 60, 1.2]]) {
+    await setVisibleArea(height, top, scale);
     await page.waitForFunction(({ height, top }) => {
       const modal = document.querySelector('.temperans-log-modal');
       const box = document.querySelector('[placeholder="Keyboard note"]').getBoundingClientRect();
       const bounds = modal.getBoundingClientRect();
       return modal.classList.contains('is-keyboard-open') && box.top >= top && box.bottom <= top + height
         && bounds.top >= top && bounds.bottom <= top + height;
-    }, { height, top });
+    }, { height, top }, { timeout: 3000 });
   }
   await page.screenshot({ path: path.join(artifacts, 'logging-keyboard-390.png') });
-  await page.evaluate(() => {
-    delete window.visualViewport.height;
-    delete window.visualViewport.offsetTop;
-    window.visualViewport.dispatchEvent(new Event('resize'));
-  });
+  await restoreVisibleArea();
   await page.waitForFunction(() => !document.querySelector('.temperans-log-modal').classList.contains('is-keyboard-open'));
+  // A host can report a keyboard inset without changing either viewport.
+  await page.evaluate(() => document.body.style.setProperty('--keyboard-height', '524px'));
+  await page.waitForFunction(() => {
+    const dialog = document.querySelector('.temperans-log-modal').getBoundingClientRect();
+    const note = document.activeElement.getBoundingClientRect();
+    return dialog.bottom <= 320 && note.top >= dialog.top && note.bottom <= dialog.bottom;
+  }, undefined, { timeout: 3000 });
+  await page.evaluate(() => document.body.style.removeProperty('--keyboard-height'));
+  await page.waitForFunction(() => !document.querySelector('.temperans-log-modal').classList.contains('is-keyboard-open'));
+  // Overlay geometry can arrive before the viewport changes. Don't deduct it twice.
+  await page.evaluate(() => {
+    navigator.virtualKeyboard.boundingRect = new DOMRect(0, 360, 390, 484);
+    navigator.virtualKeyboard.dispatchEvent(new Event('geometrychange'));
+  });
+  await page.waitForSelector('.temperans-log-modal.is-keyboard-open');
+  await setVisibleArea(340, 0);
+  await page.waitForFunction(() => {
+    const dialog = document.querySelector('.temperans-log-modal').getBoundingClientRect();
+    return dialog.height >= 320 && dialog.bottom <= 340 && document.activeElement.getBoundingClientRect().bottom <= 340;
+  }, undefined, { timeout: 3000 });
+  await page.evaluate(() => {
+    navigator.virtualKeyboard.boundingRect = new DOMRect();
+    navigator.virtualKeyboard.dispatchEvent(new Event('geometrychange'));
+    delete navigator.virtualKeyboard;
+  });
+  await restoreVisibleArea();
   // Also cover webviews that shrink the whole layout viewport.
   await page.setViewportSize({ width: 390, height: 400 });
   await page.waitForFunction(() => {
@@ -412,6 +450,41 @@ try {
   assert.equal(await page.evaluate(() => window.recordedSession.note), 'The keyboard must not cover this note.');
   await page.setViewportSize({ width: 390, height: 844 });
   console.log('PASS overlay/resizing keyboard viewport, note visibility, restoration, and session save');
+  await page.evaluate(() => window.renderFixture('log', { mobile: true, inline: true,
+    habit: { logging: { remark: { placeholder: 'Embedded note' } } }
+  }));
+  const pane = page.locator('.view-content');
+  const originalHeight = await pane.evaluate(el => el.scrollHeight);
+  const logger = page.locator('.temperans-embedded-log-modal');
+  const loggerHeight = await logger.evaluate(el => el.offsetHeight);
+  const embeddedNote = page.getByPlaceholder('Embedded note');
+  // The keyboard can already be open when a field near the end of a note gets focus.
+  await setVisibleArea(360, 40);
+  await embeddedNote.fill('An inline note');
+  await page.waitForFunction(() => {
+    const rect = document.querySelector('[placeholder="Embedded note"]').getBoundingClientRect();
+    return rect.top >= 40 && rect.bottom <= 400;
+  }, undefined, { timeout: 3000 });
+  await setVisibleArea(260, 20);
+  await page.waitForFunction(() => document.activeElement.getBoundingClientRect().bottom <= 280, undefined, { timeout: 3000 });
+  assert.equal(await logger.evaluate(el => el.offsetHeight), loggerHeight, 'Keep the footer next to the form');
+  // Some hosts shrink just the scroll pane after the keyboard animation finishes.
+  await pane.evaluate(el => { el.style.height = '280px'; });
+  await page.waitForFunction(height => {
+    const field = document.activeElement.getBoundingClientRect();
+    return document.querySelector('.view-content').scrollHeight === height && field.top >= 20 && field.bottom <= 280;
+  }, originalHeight, { timeout: 3000 });
+  await pane.evaluate(el => { el.style.height = ''; });
+  await page.waitForFunction(() => document.activeElement.getBoundingClientRect().bottom <= 280, undefined, { timeout: 3000 });
+  await restoreVisibleArea();
+  await page.waitForFunction(height => document.querySelector('.view-content').scrollHeight === height, originalHeight);
+  assert.equal(await embeddedNote.inputValue(), 'An inline note');
+  await setVisibleArea(360, 0);
+  await page.waitForFunction(() => document.activeElement.getBoundingClientRect().bottom <= 360, undefined, { timeout: 3000 });
+  await embeddedNote.blur();
+  await page.waitForFunction(height => document.querySelector('.view-content').scrollHeight === height, originalHeight);
+  await restoreVisibleArea();
+  console.log('PASS embedded note visibility at end of pane and scroll space restoration');
   assert.deepEqual(errors, [], 'Browser runtime errors');
   console.log(`Screenshots: ${artifacts}`);
 } finally { await browser.close(); }

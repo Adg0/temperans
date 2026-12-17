@@ -2364,7 +2364,7 @@ div.temperans-hidden { display: none; }
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-l);
   background: var(--background-primary);
-  margin-bottom: 0.5rem;
+  margin-bottom: calc(0.5rem + var(--temperans-keyboard-inset, 0px));
   container-type: inline-size;
   container-name: habit-log;
   box-sizing: border-box;
@@ -2396,6 +2396,12 @@ div.temperans-hidden { display: none; }
   overflow-y: visible;
   padding-right: 0;
   margin-bottom: 0.75rem;
+}
+
+/* Allow the last field in a note to scroll clear of an overlay keyboard. */
+.temperans-embedded-log-modal :is(input, textarea):focus {
+  scroll-margin-block-start: calc(16px + var(--temperans-keyboard-top, 0px));
+  scroll-margin-block-end: calc(16px + var(--temperans-keyboard-inset, 0px));
 }
 
 /* Collapsed Logger Card on Finish */

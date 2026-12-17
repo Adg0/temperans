@@ -1,4 +1,4 @@
-import { followModalViewport } from "./modal-viewport";
+import { followLoggerViewport } from "./modal-viewport";
 import { serialized } from "./async";
 import { CADENCE_OPTIONS, UNIT_LABELS, isBooleanUnit } from "./habit-options";
 import { App, Modal, Notice, Setting, setIcon } from "obsidian";
@@ -130,7 +130,7 @@ export class HabitLogModal extends Modal {
   async onOpen(): Promise<void> {
     this.modalEl.addClass("temperans-modal", "temperans-log-modal");
     this.stopFollowingViewport?.();
-    this.stopFollowingViewport = followModalViewport(this.modalEl, this.contentEl);
+    this.stopFollowingViewport = followLoggerViewport(this.modalEl, this.contentEl);
     await this.initDrafts();
     await this.render();
   }
@@ -435,6 +435,7 @@ export class HabitLogModal extends Modal {
 
   private async render(): Promise<void> {
     const { contentEl } = this;
+    if (this.isEmbedded) this.stopFollowingViewport?.();
     contentEl.toggleClass("is-collapsed", this.isEmbedded && this.isCollapsed);
     contentEl.empty();
 
@@ -499,6 +500,7 @@ export class HabitLogModal extends Modal {
 
     // Habit form body
     const bodyContainer = contentEl.createDiv({ cls: "temperans-habit-log-body" });
+    if (this.isEmbedded) this.stopFollowingViewport = followLoggerViewport(contentEl, bodyContainer);
 
     const isDuration = currentHabit.displayFormat === "duration" || currentHabit.id === "sleep";
     const isSession = currentHabit.type === "session" || (currentHabit.id === "reading" && currentHabit.type !== "tracker");

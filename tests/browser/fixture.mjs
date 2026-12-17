@@ -125,8 +125,18 @@ window.renderFixture = async (kind, options = {}) => {
     dashboard = new HabitDashboardView({ app }, { store, state: { heatmapColor: '#22c55e' } });
     await dashboard.onOpen();
   } else if (kind === 'log') {
-    window.currentLogger = new HabitLogModal(app, store, today, options.habit ? [{ ...habits[0], name: "Practice", ...options.habit }] : habits);
-    await window.currentLogger.open();
+    const selection = options.habit ? [{ ...habits[0], name: "Practice", ...options.habit }] : habits;
+    window.currentLogger = new HabitLogModal(app, store, today, selection, undefined, undefined, undefined, options.inline);
+    if (options.inline) {
+      // The test Modal adapter attaches its dialog even when open() isn't called.
+      window.currentLogger.containerEl.remove();
+      const pane = document.body.createDiv({ cls: 'view-content' });
+      pane.createDiv().style.height = '1200px';
+      await window.currentLogger.mountInline(pane.createDiv(), log);
+      pane.scrollTop = pane.scrollHeight;
+    } else {
+      await window.currentLogger.open();
+    }
   } else if (kind === 'settings') {
     const pane = document.body.createDiv({ cls: 'temperans-settings' });
     pane.style.cssText = 'width:min(100%,360px);height:100%;overflow:auto;padding:12px';
